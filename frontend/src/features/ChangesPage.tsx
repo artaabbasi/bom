@@ -1,7 +1,13 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Api, Row, decimal } from "./shared";
 import { dualTimestamp as formatTimestamp } from "./calendar";
 import "./changes.css";
+import {
+  changeDifferences,
+  draftInput,
+  requestView,
+  Difference,
+} from "./change-diff";
 
 const statuses: Row = {
   draft: "پیش‌نویس",
@@ -59,22 +65,66 @@ export default function ChangesPage({
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
-  const editable =
-    selected?.status === "draft" && selected?.owner_name === username;
-  async function load() {
-    setRows(
-      await api(
-        "/changes?" + new URLSearchParams({ status, page: String(page) }),
-      ),
-    );
-  }
-  async function open(id: number) {
-    const row = await api("/changes/" + id);
+  const editable = selected
+    ? requestView(selected.status, selected.owner_name, username).editable
+    : false;
+  const latest = useRef({ selected, payload, note, busy });
+  latest.current = { selected, payload, note, busy };
+  const differences = selected
+    ? changeDifferences(
+        selected.before,
+        selected.status === "approved" && selected.after
+          ? selected.after
+          : payload,
+      )
+    : [];
+  const listSequence = useRef(0);
+  const openSequence = useRef(0);
+  function adopt(row: Row) {
     setSelected(row);
-    setPayload(structuredClone(row.payload));
+    setPayload(draftInput(row.payload));
     setNote(row.note);
     setReview("");
-    setError("");
+  }
+  async function synchronize() {
+    const state = latest.current;
+    await load();
+    if (state.selected) {
+      const row = await api("/changes/" + state.selected.id);
+      const current = latest.current;
+      if (!current.selected || current.selected.id !== row.id) return;
+      if (row.version !== current.selected.version) {
+        const changed =
+          JSON.stringify(current.payload) !==
+            JSON.stringify(draftInput(current.selected.payload)) ||
+          current.note !== current.selected.note;
+        if (!changed || row.status !== "draft") {
+          adopt(row);
+          if (row.status === "approved") {
+            setCatalog(await api("/catalog"));
+            onChanged();
+          }
+        } else
+          setMessage(
+            "نسخه تازه‌ای ذخیره شده است؛ پیش از ادامه درخواست را دوباره باز کنید.",
+          );
+      }
+    }
+  }
+  async function load() {
+    const sequence = ++listSequence.current;
+    const result = await api(
+      "/changes?" + new URLSearchParams({ status, page: String(page) }),
+    );
+    if (sequence === listSequence.current) setRows(result);
+  }
+  async function open(id: number) {
+    const sequence = ++openSequence.current;
+    const row = await api("/changes/" + id);
+    if (sequence === openSequence.current) {
+      adopt(row);
+      setError("");
+    }
   }
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -94,6 +144,35 @@ export default function ChangesPage({
       setCatalog(await api("/catalog"));
     });
   }, [status, page]);
+  useEffect(() => {
+    let alive = true,
+      refreshing = false;
+    const refresh = async () => {
+      if (
+        !alive ||
+        refreshing ||
+        latest.current.busy ||
+        document.visibilityState === "hidden"
+      )
+        return;
+      refreshing = true;
+      try {
+        await synchronize();
+      } catch {
+      } finally {
+        refreshing = false;
+      }
+    };
+    const timer = window.setInterval(refresh, 8000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [status, page, selected?.id, username]);
   useEffect(() => {
     if (selected?.id)
       document
@@ -144,6 +223,52 @@ export default function ChangesPage({
         ))}
       </ul>
     );
+  }
+  function differenceLabel(d: Difference) {
+    if (d.scope === "fields") return labels[d.field] || d.field;
+    if (d.scope === "bom")
+      return `جزء ${catalog.parts.find((p: Row) => p.id === Number(d.target))?.code || d.target} · ${d.field === "entry" ? "رابطه" : d.field === "quantity" ? "مقدار مصرف" : "یادداشت"}`;
+    const target = [
+      ...(selected?.before?.documents || []),
+      ...(selected?.after?.documents || []),
+      ...(payload.documents || []),
+    ].find(
+      (x: Row) => (x.id ? "id:" + x.id : "upload:" + x.upload_id) === d.target,
+    );
+    const caption = `سند «${target?.title || "جدید"}» · ${{ title: "عنوان", kind: "نوع سند", drawing: "شماره نقشه", revision: "بازنگری", entry: "فایل" }[d.field] || d.field}`;
+    return (
+      <>
+        <span>{caption}</span>
+        {target && (
+          <button
+            className="change-file-link"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const path = target.id
+                  ? `/documents/${target.id}/download`
+                  : `/changes/${selected!.id}/files/${target.upload_id}`;
+                const blob = await api(path, "GET", undefined, true);
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = target.original || target.title;
+                a.click();
+                URL.revokeObjectURL(url);
+              })
+            }
+          >
+            دریافت سند
+          </button>
+        )}
+      </>
+    );
+  }
+  function differenceValue(d: Difference, v: any): React.ReactNode {
+    if (d.scope === "fields") return value(d.field, v);
+    if (v == null) return "—";
+    if (d.field === "entry") return relationships({ [d.scope]: [v] }, d.scope);
+    return d.field === "quantity" ? decimal(v) : v || "—";
   }
   return (
     <div className="changes-workspace">
@@ -245,7 +370,7 @@ export default function ChangesPage({
           >
             بعدی
           </button>
-          <button disabled={busy} onClick={() => void run(load)}>
+          <button disabled={busy} onClick={() => void run(synchronize)}>
             به‌روزرسانی
           </button>
         </div>
@@ -274,330 +399,389 @@ export default function ChangesPage({
             </div>
             <button onClick={() => setSelected(null)}>بستن</button>
           </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void run(async () => {
-                await save();
-                setMessage(
-                  "پیش‌نویس ذخیره شد؛ هنوز در داده اصلی اعمال نشده است.",
-                );
-              });
-            }}
+          <div
+            className={"change-state-banner " + selected.status}
+            role="status"
           >
-            <fieldset disabled={!editable || busy} className="change-fields">
-              {selected.entity_type === "part" && (
-                <label>
-                  کد
-                  <input
-                    required
-                    maxLength={100}
-                    value={payload.fields.code || ""}
-                    dir="ltr"
-                    onChange={(e) => field("code", e.target.value)}
-                  />
-                </label>
-              )}
-              <label>
-                نام
-                <input
-                  required
-                  value={payload.fields.name || ""}
-                  onChange={(e) => field("name", e.target.value)}
-                />
-              </label>
-              <label>
-                {selected.entity_type === "part" ? "دسته‌بندی" : "دسته والد"}
-                <select
-                  value={
-                    (selected.entity_type === "part"
-                      ? payload.fields.category_id
-                      : payload.fields.parent_id) || ""
-                  }
-                  onChange={(e) =>
-                    field(
-                      selected.entity_type === "part"
-                        ? "category_id"
-                        : "parent_id",
-                      e.target.value ? Number(e.target.value) : null,
-                    )
-                  }
-                >
-                  <option value="">بدون دسته / والد</option>
-                  {catalog.categories
-                    .filter(
-                      (c: Row) =>
-                        selected.entity_type === "part" ||
-                        c.id !== selected.entity_id,
-                    )
-                    .map((c: Row) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              {selected.entity_type === "part" && (
-                <>
+            <strong>{statuses[selected.status]}</strong>
+            <span>
+              {selected.status === "draft"
+                ? editable
+                  ? "اطلاعات را تکمیل و ذخیره کنید، سپس برای بررسی بفرستید."
+                  : "این پیش‌نویس هنوز از طرف صاحب آن ارسال نشده است."
+                : selected.status === "submitted"
+                  ? "نسخه ارسالی ثابت است و منتظر تصمیم مدیر است."
+                  : selected.status === "approved"
+                    ? "بررسی تمام شده و تغییرات در اطلاعات اصلی اعمال شده است."
+                    : "بررسی تمام شده و اطلاعات اصلی تغییر نکرده است."}
+            </span>
+            {selected.decided_at && (
+              <small>
+                بازبین: {selected.reviewer_name} ·{" "}
+                {formatTimestamp(selected.decided_at)} ·{" "}
+                {selected.review_note || "بدون توضیح"}
+              </small>
+            )}
+          </div>
+          {!editable && selected.note && <p>توضیح درخواست: {selected.note}</p>}
+          {editable && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void run(async () => {
+                  await save();
+                  setMessage(
+                    "پیش‌نویس ذخیره شد؛ هنوز در داده اصلی اعمال نشده است.",
+                  );
+                });
+              }}
+            >
+              <fieldset disabled={!editable || busy} className="change-fields">
+                {selected.entity_type === "part" && (
                   <label>
-                    واحد
+                    کد
                     <input
                       required
-                      value={payload.fields.unit || ""}
-                      onChange={(e) => field("unit", e.target.value)}
+                      maxLength={100}
+                      value={payload.fields.code || ""}
+                      dir="ltr"
+                      onChange={(e) => field("code", e.target.value)}
                     />
                   </label>
-                  <label>
-                    نوع تأمین
-                    <select
-                      value={payload.fields.supply}
-                      onChange={(e) => field("supply", e.target.value)}
-                    >
-                      <option value="BUY">خریدنی</option>
-                      <option value="MAKE">ساختنی</option>
-                    </select>
-                  </label>
-                  <label>
-                    وضعیت
-                    <select
-                      value={String(payload.fields.active)}
-                      onChange={(e) =>
-                        field("active", e.target.value === "true")
-                      }
-                    >
-                      <option value="true">فعال</option>
-                      <option value="false">آرشیو</option>
-                    </select>
-                  </label>
-                  <label className="full">
-                    توضیحات
-                    <textarea
-                      value={payload.fields.description || ""}
-                      onChange={(e) => field("description", e.target.value)}
-                    />
-                  </label>
-                </>
-              )}
-              <label className="full">
-                توضیح درخواست
-                <textarea
-                  maxLength={4000}
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                />
-              </label>
-            </fieldset>
-            {selected.entity_type === "part" && (
-              <>
-                <h3>اجزای مستقیم BOM</h3>
-                <p className="muted">
-                  مقدار مصرف هر جزء برای یک واحد از این قطعه است.
-                </p>
-                <fieldset disabled={!editable || busy} className="change-lines">
-                  {(payload.bom || []).map((l: Row, i: number) => (
-                    <div className="change-line" key={i}>
-                      <label>
-                        جزء
-                        <select
-                          value={l.component_part_id || ""}
-                          required
-                          onChange={(e) =>
-                            setPayload((p) => ({
-                              ...p,
-                              bom: p.bom.map((x: Row, j: number) =>
-                                i === j
-                                  ? {
-                                      ...x,
-                                      component_part_id: Number(e.target.value),
-                                    }
-                                  : x,
-                              ),
-                            }))
-                          }
-                        >
-                          <option value="">انتخاب قطعه</option>
-                          {catalog.parts
-                            .filter((p: Row) => p.id !== selected.entity_id)
-                            .map((p: Row) => (
-                              <option key={p.id} value={p.id}>
-                                {p.code} — {p.name} ({p.unit})
-                              </option>
-                            ))}
-                        </select>
-                      </label>
-                      <label>
-                        مقدار
-                        <input
-                          required
-                          inputMode="decimal"
-                          dir="ltr"
-                          value={l.quantity}
-                          onChange={(e) =>
-                            setPayload((p) => ({
-                              ...p,
-                              bom: p.bom.map((x: Row, j: number) =>
-                                i === j
-                                  ? { ...x, quantity: e.target.value }
-                                  : x,
-                              ),
-                            }))
-                          }
-                        />
-                      </label>
-                      <label>
-                        یادداشت
-                        <input
-                          value={l.note || ""}
-                          onChange={(e) =>
-                            setPayload((p) => ({
-                              ...p,
-                              bom: p.bom.map((x: Row, j: number) =>
-                                i === j ? { ...x, note: e.target.value } : x,
-                              ),
-                            }))
-                          }
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPayload((p) => ({
-                            ...p,
-                            bom: p.bom.filter((_: Row, j: number) => i !== j),
-                          }))
+                )}
+                <label>
+                  نام
+                  <input
+                    required
+                    value={payload.fields.name || ""}
+                    onChange={(e) => field("name", e.target.value)}
+                  />
+                </label>
+                <label>
+                  {selected.entity_type === "part" ? "دسته‌بندی" : "دسته والد"}
+                  <select
+                    value={
+                      (selected.entity_type === "part"
+                        ? payload.fields.category_id
+                        : payload.fields.parent_id) || ""
+                    }
+                    onChange={(e) =>
+                      field(
+                        selected.entity_type === "part"
+                          ? "category_id"
+                          : "parent_id",
+                        e.target.value ? Number(e.target.value) : null,
+                      )
+                    }
+                  >
+                    <option value="">بدون دسته / والد</option>
+                    {catalog.categories
+                      .filter(
+                        (c: Row) =>
+                          selected.entity_type === "part" ||
+                          c.id !== selected.entity_id,
+                      )
+                      .map((c: Row) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {selected.entity_type === "part" && (
+                  <>
+                    <label>
+                      واحد
+                      <input
+                        required
+                        value={payload.fields.unit || ""}
+                        onChange={(e) => field("unit", e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      نوع تأمین
+                      <select
+                        value={payload.fields.supply}
+                        onChange={(e) => field("supply", e.target.value)}
+                      >
+                        <option value="BUY">خریدنی</option>
+                        <option value="MAKE">ساختنی</option>
+                      </select>
+                    </label>
+                    <label>
+                      وضعیت
+                      <select
+                        value={String(payload.fields.active)}
+                        onChange={(e) =>
+                          field("active", e.target.value === "true")
                         }
                       >
-                        حذف رابطه
-                      </button>
-                    </div>
-                  ))}
-                  {editable && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPayload((p) => ({
-                          ...p,
-                          bom: [
-                            ...(p.bom || []),
-                            { component_part_id: 0, quantity: "1", note: "" },
-                          ],
-                        }))
-                      }
-                    >
-                      + افزودن جزء
-                    </button>
-                  )}
-                </fieldset>
-                <h3>اسناد</h3>
-                <fieldset className="change-lines">
-                  {(payload.documents || []).map((d: Row, i: number) => (
-                    <div className="change-doc" key={d.id || "u" + d.upload_id}>
-                      {["title", "kind", "drawing", "revision"].map((k, j) => (
-                        <label key={k}>
-                          {["عنوان", "نوع سند", "شماره نقشه", "بازنگری"][j]}
-                          <input
-                            disabled={!editable || busy}
-                            required={j < 2}
-                            value={d[k]}
+                        <option value="true">فعال</option>
+                        <option value="false">آرشیو</option>
+                      </select>
+                    </label>
+                    <label className="full">
+                      توضیحات
+                      <textarea
+                        value={payload.fields.description || ""}
+                        onChange={(e) => field("description", e.target.value)}
+                      />
+                    </label>
+                  </>
+                )}
+                <label className="full">
+                  توضیح درخواست
+                  <textarea
+                    maxLength={4000}
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                  />
+                </label>
+              </fieldset>
+              {selected.entity_type === "part" && (
+                <>
+                  <h3>اجزای مستقیم BOM</h3>
+                  <p className="muted">
+                    مقدار مصرف هر جزء برای یک واحد از این قطعه است.
+                  </p>
+                  <fieldset
+                    disabled={!editable || busy}
+                    className="change-lines"
+                  >
+                    {(payload.bom || []).map((l: Row, i: number) => (
+                      <div className="change-line" key={i}>
+                        <label>
+                          جزء
+                          <select
+                            value={l.component_part_id || ""}
+                            required
                             onChange={(e) =>
                               setPayload((p) => ({
                                 ...p,
-                                documents: p.documents.map(
-                                  (x: Row, n: number) =>
-                                    n === i ? { ...x, [k]: e.target.value } : x,
+                                bom: p.bom.map((x: Row, j: number) =>
+                                  i === j
+                                    ? {
+                                        ...x,
+                                        component_part_id: Number(
+                                          e.target.value,
+                                        ),
+                                      }
+                                    : x,
+                                ),
+                              }))
+                            }
+                          >
+                            <option value="">انتخاب قطعه</option>
+                            {catalog.parts
+                              .filter((p: Row) => p.id !== selected.entity_id)
+                              .map((p: Row) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.code} — {p.name} ({p.unit})
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                        <label>
+                          مقدار
+                          <input
+                            required
+                            inputMode="decimal"
+                            dir="ltr"
+                            value={l.quantity}
+                            onChange={(e) =>
+                              setPayload((p) => ({
+                                ...p,
+                                bom: p.bom.map((x: Row, j: number) =>
+                                  i === j
+                                    ? { ...x, quantity: e.target.value }
+                                    : x,
                                 ),
                               }))
                             }
                           />
                         </label>
-                      ))}
+                        <label>
+                          یادداشت
+                          <input
+                            value={l.note || ""}
+                            onChange={(e) =>
+                              setPayload((p) => ({
+                                ...p,
+                                bom: p.bom.map((x: Row, j: number) =>
+                                  i === j ? { ...x, note: e.target.value } : x,
+                                ),
+                              }))
+                            }
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPayload((p) => ({
+                              ...p,
+                              bom: p.bom.filter((_: Row, j: number) => i !== j),
+                            }))
+                          }
+                        >
+                          حذف رابطه
+                        </button>
+                      </div>
+                    ))}
+                    {editable && (
                       <button
                         type="button"
                         onClick={() =>
-                          void run(async () => {
-                            const path = d.id
-                              ? `/documents/${d.id}/download`
-                              : `/changes/${selected.id}/files/${d.upload_id}`;
-                            const blob = await api(
-                              path,
-                              "GET",
-                              undefined,
-                              true,
-                            );
-                            const url = URL.createObjectURL(blob);
-                            const a = document.createElement("a");
-                            a.href = url;
-                            a.download = d.title;
-                            a.click();
-                            URL.revokeObjectURL(url);
-                          })
+                          setPayload((p) => ({
+                            ...p,
+                            bom: [
+                              ...(p.bom || []),
+                              { component_part_id: 0, quantity: "1", note: "" },
+                            ],
+                          }))
                         }
                       >
-                        دریافت فایل
+                        + افزودن جزء
                       </button>
-                    </div>
-                  ))}
-                </fieldset>
-                {editable && (
-                  <label className="change-upload">
-                    افزودن فایل به پیش‌نویس
-                    <input
-                      type="file"
-                      disabled={busy}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file)
-                          void run(async () => {
-                            const saved = await save();
-                            const form = new FormData();
-                            form.append("file", file);
-                            form.append("version", String(saved.version));
-                            const r = await api(
-                              `/changes/${selected.id}/files`,
-                              "POST",
-                              form,
-                            );
-                            await open(r.id);
-                            await load();
-                            setMessage("فایل فقط در پیش‌نویس ذخیره شد.");
-                          });
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
-                )}
-              </>
-            )}
-            {editable && (
-              <div className="change-footer">
-                <button className="primary" disabled={busy}>
-                  ذخیره پیش‌نویس
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    const form = document.querySelector<HTMLFormElement>(
-                      ".change-detail form",
-                    );
-                    if (!form?.reportValidity()) return;
-                    void run(async () => {
-                      const saved = await save();
-                      await api(`/changes/${selected.id}/submit`, "POST", {
-                        version: saved.version,
+                    )}
+                  </fieldset>
+                  <h3>اسناد</h3>
+                  <fieldset className="change-lines">
+                    {(payload.documents || []).map((d: Row, i: number) => (
+                      <div
+                        className="change-doc"
+                        key={d.id || "u" + d.upload_id}
+                      >
+                        {["title", "kind", "drawing", "revision"].map(
+                          (k, j) => (
+                            <label key={k}>
+                              {["عنوان", "نوع سند", "شماره نقشه", "بازنگری"][j]}
+                              <input
+                                disabled={!editable || busy}
+                                required={j < 2}
+                                value={d[k]}
+                                onChange={(e) =>
+                                  setPayload((p) => ({
+                                    ...p,
+                                    documents: p.documents.map(
+                                      (x: Row, n: number) =>
+                                        n === i
+                                          ? { ...x, [k]: e.target.value }
+                                          : x,
+                                    ),
+                                  }))
+                                }
+                              />
+                            </label>
+                          ),
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void run(async () => {
+                              const path = d.id
+                                ? `/documents/${d.id}/download`
+                                : `/changes/${selected.id}/files/${d.upload_id}`;
+                              const blob = await api(
+                                path,
+                                "GET",
+                                undefined,
+                                true,
+                              );
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement("a");
+                              a.href = url;
+                              a.download = d.title;
+                              a.click();
+                              URL.revokeObjectURL(url);
+                            })
+                          }
+                        >
+                          دریافت فایل
+                        </button>
+                      </div>
+                    ))}
+                  </fieldset>
+                  {editable && (
+                    <label className="change-upload">
+                      افزودن فایل به پیش‌نویس
+                      <input
+                        type="file"
+                        disabled={busy}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file)
+                            void run(async () => {
+                              const saved = await save();
+                              const form = new FormData();
+                              form.append("file", file);
+                              form.append("version", String(saved.version));
+                              const r = await api(
+                                `/changes/${selected.id}/files`,
+                                "POST",
+                                form,
+                              );
+                              await open(r.id);
+                              await load();
+                              setMessage("فایل فقط در پیش‌نویس ذخیره شد.");
+                            });
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  )}
+                </>
+              )}
+              {editable && (
+                <div className="change-footer">
+                  <button className="primary" disabled={busy}>
+                    ذخیره پیش‌نویس
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const form = document.querySelector<HTMLFormElement>(
+                        ".change-detail form",
+                      );
+                      if (!form?.reportValidity()) return;
+                      void run(async () => {
+                        const saved = await save();
+                        await api(`/changes/${selected.id}/submit`, "POST", {
+                          version: saved.version,
+                        });
+                        await open(saved.id);
+                        await load();
+                        setMessage("درخواست برای بررسی مدیر ارسال شد.");
                       });
-                      await open(saved.id);
-                      await load();
-                      setMessage("درخواست برای بررسی مدیر ارسال شد.");
+                    }}
+                  >
+                    ذخیره و ارسال برای بررسی
+                  </button>
+                </div>
+              )}
+            </form>
+          )}
+          {selected.status === "rejected" &&
+            selected.owner_name === username && (
+              <button
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    const r = await api("/changes", "POST", {
+                      entity_type: selected.entity_type,
+                      entity_id: selected.entity_id,
                     });
-                  }}
-                >
-                  ذخیره و ارسال برای بررسی
-                </button>
-              </div>
+                    await open(r.id);
+                    await load();
+                  })
+                }
+              >
+                پیش‌نویس تازه برای اصلاح
+              </button>
             )}
-          </form>
-          <h3>مقایسه قبل و بعد</h3>
+          <h3>
+            تغییرات {selected.status === "approved" ? "اعمال‌شده" : "پیشنهادی"}
+          </h3>
           <div className="change-table-scroll">
             <table className="change-diff">
               <thead>
@@ -610,29 +794,18 @@ export default function ChangesPage({
                 </tr>
               </thead>
               <tbody>
-                {Object.keys(payload.fields).map((k) => (
-                  <tr
-                    key={k}
-                    className={
-                      JSON.stringify(selected.before?.fields[k]) !==
-                      JSON.stringify(payload.fields[k])
-                        ? "changed"
-                        : ""
-                    }
-                  >
-                    <th>{labels[k] || k}</th>
-                    <td>{value(k, selected.before?.fields[k])}</td>
-                    <td>{value(k, payload.fields[k])}</td>
+                {differences.map((d, i) => (
+                  <tr key={i} className="changed">
+                    <th>{differenceLabel(d)}</th>
+                    <td>{differenceValue(d, d.before)}</td>
+                    <td>{differenceValue(d, d.after)}</td>
                   </tr>
                 ))}
-                {selected.entity_type === "part" &&
-                  ["bom", "documents"].map((k) => (
-                    <tr key={k}>
-                      <th>{labels[k]}</th>
-                      <td>{relationships(selected.before, k)}</td>
-                      <td>{relationships(payload, k)}</td>
-                    </tr>
-                  ))}
+                {!differences.length && (
+                  <tr>
+                    <td colSpan={3}>تغییری نسبت به اطلاعات اصلی وجود ندارد.</td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -657,7 +830,8 @@ export default function ChangesPage({
                         version: selected.version,
                         note: review,
                       });
-                      await open(selected.id);
+                      setSelected(null);
+                      setReview("");
                       await load();
                       setCatalog(await api("/catalog"));
                       onChanged();
@@ -675,7 +849,8 @@ export default function ChangesPage({
                         version: selected.version,
                         note: review,
                       });
-                      await open(selected.id);
+                      setSelected(null);
+                      setReview("");
                       await load();
                       setMessage("درخواست رد شد؛ داده اصلی تغییر نکرد.");
                     })
@@ -686,45 +861,38 @@ export default function ChangesPage({
               </div>
             </div>
           )}
-          {selected.decided_at && (
-            <p className="change-decision">
-              {statuses[selected.status]} توسط {selected.reviewer_name} ·{" "}
-              {formatTimestamp(selected.decided_at)}
-              <br />
-              {selected.review_note ||
-                (selected.direct ? "ثبت مستقیم مدیر" : "بدون توضیح")}
-            </p>
-          )}
-          <h3>روند درخواست</h3>
-          <ol className="change-timeline">
-            {selected.events?.map((e: Row) => (
-              <li key={e.id}>
-                <strong>{actions[e.action] || e.action}</strong> ·{" "}
-                {e.actor_name}
-                <small>{formatTimestamp(e.occurred_at)}</small>
-                {e.note && <p>{e.note}</p>}
-                <details>
-                  <summary>نسخه ثبت‌شده در این گام</summary>
-                  <dl>
-                    {Object.entries(e.payload.fields).map(([k, v]) => (
-                      <React.Fragment key={k}>
-                        <dt>{labels[k] || k}</dt>
-                        <dd>{value(k, v)}</dd>
-                      </React.Fragment>
-                    ))}
-                  </dl>
-                  {selected.entity_type === "part" && (
-                    <>
-                      <h4>اجزای مستقیم</h4>
-                      {relationships(e.payload, "bom")}
-                      <h4>اسناد</h4>
-                      {relationships(e.payload, "documents")}
-                    </>
-                  )}
-                </details>
-              </li>
-            ))}
-          </ol>
+          <details className="change-history">
+            <summary>سوابق درخواست و نسخه‌های ثبت‌شده</summary>
+            <ol className="change-timeline">
+              {selected.events?.map((e: Row) => (
+                <li key={e.id}>
+                  <strong>{actions[e.action] || e.action}</strong> ·{" "}
+                  {e.actor_name}
+                  <small>{formatTimestamp(e.occurred_at)}</small>
+                  {e.note && <p>{e.note}</p>}
+                  <details>
+                    <summary>نسخه ثبت‌شده در این گام</summary>
+                    <dl>
+                      {Object.entries(e.payload.fields).map(([k, v]) => (
+                        <React.Fragment key={k}>
+                          <dt>{labels[k] || k}</dt>
+                          <dd>{value(k, v)}</dd>
+                        </React.Fragment>
+                      ))}
+                    </dl>
+                    {selected.entity_type === "part" && (
+                      <>
+                        <h4>اجزای مستقیم</h4>
+                        {relationships(e.payload, "bom")}
+                        <h4>اسناد</h4>
+                        {relationships(e.payload, "documents")}
+                      </>
+                    )}
+                  </details>
+                </li>
+              ))}
+            </ol>
+          </details>
         </section>
       )}
     </div>

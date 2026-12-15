@@ -222,3 +222,48 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.change-state-banner {
+  display: grid;
+  gap: 7px;
+  padding: 16px 18px;
+  margin-bottom: 22px;
+  border: 1px solid #9db8ac;
+  border-right: 4px solid #42785e;
+  border-radius: 9px;
+  background: #eff7f2;
+  line-height: 1.9;
+  font-size: 13px;
+}
+.change-state-banner.submitted {
+  background: #fff8e6;
+  border-color: #c8ab62;
+}
+.change-state-banner.rejected {
+  background: #fff0eb;
+  border-color: #c88a79;
+}
+.change-state-banner small {
+  color: #566a61;
+}
+.change-history {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid #b5c9c1;
+}
+.change-history > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #315d50;
+}
+.change-detail .change-diff {
+  min-width: 560px;
+}
+.change-detail .change-state-banner + button {
+  margin-bottom: 20px;
+}
+.change-file-link {
+  display: block;
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 400;
+}

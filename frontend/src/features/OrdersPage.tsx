@@ -1,3 +1,4 @@
+import {compactDecimal} from "./number-format";
 import React, { useEffect, useRef, useState } from "react";
 import { Api, Row, count, decimal } from "./shared";
 import ProductSelector from "./ProductSelector";
@@ -42,7 +43,7 @@ export default function OrdersPage({ api, admin }: { api: Api; admin: boolean })
   async function act(work: () => Promise<void>) { setBusy(true); setError(""); setMessage(""); try { await work(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }
   function reset() { setEditing(null); setForm({ order_number: "", title: "", customer_name: "", notes: "" }); setStages([blank()]); setResult(null); setDirty(false); setMessage("");setError(""); }
   async function open(id: number) {
-    await act(async () => { const order = await api("/orders/" + id); setEditing(order); setForm({ order_number: order.order_number, title: order.title, customer_name: order.customer_name, notes: order.notes }); setStages(order.stages.map((s: Row) => ({ ...s, key: sequence.current++, part_id: String(s.part_id) }))); setResult(order.result); setDirty(false); setTab("total"); editor.current?.scrollIntoView({ behavior: "smooth", block: "start" }); });
+    await act(async () => { const order = await api("/orders/" + id); setEditing(order); setForm({ order_number: order.order_number, title: order.title, customer_name: order.customer_name, notes: order.notes }); setStages(order.stages.map((s: Row) => ({ ...s, key: sequence.current++, part_id: String(s.part_id), quantity: compactDecimal(s.quantity) }))); setResult(order.result); setDirty(false); setTab("total"); editor.current?.scrollIntoView({ behavior: "smooth", block: "start" }); });
   }
   async function download(order: Row) {
     await act(async () => { const blob = await api(`/orders/${order.id}/excel`, "GET", undefined, true); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `production-order-${order.id}-v${order.version}.xlsx`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });

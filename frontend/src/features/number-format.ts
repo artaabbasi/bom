@@ -1,4 +1,11 @@
 /** Display-only decimal rounding, half away from zero, without Number precision loss. */
+export function compactDecimal(value:string|number|null|undefined):string {
+  if(value==null)return "";
+  const source=String(value);
+  if(!/^[+-]?\d+(?:\.\d+)?$/.test(source))return source;
+  return source.includes(".")?source.replace(/0+$/,"").replace(/\.$/,""):source;
+}
+
 export function displayNumber(value:string|number):string {
   const source=String(value), match=/^([+-]?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(source);
   if(!match)return source;

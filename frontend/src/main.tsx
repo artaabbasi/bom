@@ -9,7 +9,7 @@ import ReportHistory from "./features/ReportHistory";
 import ChangesPage from "./features/ChangesPage";
 import OrdersPage from "./features/OrdersPage";
 import DateInput from "./features/DateInput";
-import { displayNumber } from "./features/number-format";
+import { compactDecimal, displayNumber } from "./features/number-format";
 
 type Row = Record<string, any>;
 type Part = {
@@ -1245,7 +1245,7 @@ function App() {
                               step="any"
                               min="0.000000001"
                               required
-                              defaultValue={lineEdit?.quantity}
+                              defaultValue={compactDecimal(lineEdit?.quantity)}
                               placeholder="مثلاً ۲"
                             />
                           </label>
@@ -1886,7 +1886,7 @@ function App() {
               }}
             />
           )}
-          {page === "changes" && edit && <ChangesPage api={api} admin={directEdit} username={auth.username||""} initialId={changeId} onChanged={refresh} />}
+          {page === "changes" && edit && <ChangesPage key={auth.username} api={api} admin={directEdit} username={auth.username||""} initialId={changeId} onChanged={refresh} />}
           {page === "audit" && auth.role === "admin" && <AuditPage api={api} />}
           <footer className="page-footer">
             کارگاه <span>سامانه مدیریت قطعات و ساختار محصول</span>
