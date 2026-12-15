@@ -1,0 +1,224 @@
+.changes-workspace {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+}
+.changes-workspace .card {
+  padding: 28px;
+  min-width: 0;
+}
+.changes-workspace .card-heading {
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.changes-workspace p {
+  line-height: 1.9;
+}
+.change-filter {
+  max-width: 320px;
+  margin-bottom: 20px;
+}
+.change-table-scroll {
+  overflow: auto;
+  max-width: 100%;
+  margin-bottom: 20px;
+}
+.change-table-scroll table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 650px;
+  font-size: 13px;
+}
+.change-table-scroll th,
+.change-table-scroll td {
+  padding: 13px;
+  border: 1px solid #b5c9c1;
+  text-align: right;
+  line-height: 1.9;
+  vertical-align: top;
+}
+.change-table-scroll th {
+  background: #edf5f1;
+  color: #315d50;
+}
+.change-table-scroll small,
+.change-timeline small {
+  display: block;
+  color: #64748b;
+  font-size: 11px;
+}
+.change-status {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 20px;
+  white-space: nowrap;
+  background: #edf0f5;
+}
+.change-status.submitted {
+  background: #fff1cf;
+  color: #835d13;
+}
+.change-status.approved {
+  background: #dcefe4;
+  color: #21624c;
+}
+.change-status.rejected {
+  background: #fce5e0;
+  color: #963c2b;
+}
+.change-fields {
+  border: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+.change-fields .full {
+  grid-column: 1/-1;
+}
+.change-lines {
+  border: 0;
+  padding: 0;
+  display: grid;
+  gap: 14px;
+}
+.change-line {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(100px, 0.6fr) minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+  padding: 14px;
+  border: 1px solid #c7dcd2;
+  border-radius: 10px;
+  background: #f8fcfa;
+}
+.change-doc {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  gap: 12px;
+  align-items: end;
+  padding: 14px;
+  border: 1px solid #c7dcd2;
+  border-radius: 10px;
+}
+.change-lines input,
+.change-lines select {
+  min-width: 0;
+  width: 100%;
+}
+.change-lines label {
+  min-width: 0;
+}
+.change-upload {
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px dashed #6e9a87;
+  border-radius: 10px;
+}
+.change-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  border-top: 1px solid #d5e5dd;
+  margin-top: 24px;
+  padding-top: 20px;
+}
+.change-diff .changed td {
+  background: #fff7e2;
+}
+.change-diff td {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 380px;
+}
+.change-diff ul {
+  padding-right: 18px;
+  margin: 0;
+}
+.change-review {
+  background: #f0f8f4;
+  border: 2px solid #82ab97;
+  border-radius: 12px;
+  padding: 20px;
+}
+.change-review textarea {
+  margin-bottom: 16px;
+}
+.change-decision {
+  padding: 18px;
+  border-right: 4px solid #598673;
+  background: #f1f7f4;
+}
+.change-timeline {
+  padding-right: 24px;
+}
+.change-timeline li {
+  padding: 12px 0;
+  border-bottom: 1px solid #e0e9e4;
+}
+.change-timeline pre {
+  max-height: 300px;
+  overflow: auto;
+  background: #f5f7f8;
+  padding: 12px;
+  text-align: left;
+}
+.changes-workspace fieldset:disabled {
+  opacity: 0.82;
+}
+.changes-workspace h3 {
+  margin-top: 28px;
+}
+.changes-workspace .actions {
+  flex-wrap: wrap;
+  align-items: center;
+}
+@media (max-width: 900px) {
+  .change-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .change-line,
+  .change-doc {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .changes-workspace .card {
+    padding: 18px 14px;
+  }
+  .change-fields,
+  .change-line,
+  .change-doc {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .change-footer {
+    flex-direction: column;
+  }
+  .change-table-scroll table {
+    font-size: 12px;
+  }
+}
+.changes-workspace > .card:first-child table th:last-child,
+.changes-workspace > .card:first-child table td:last-child {
+  position: sticky;
+  left: 0;
+  background: #fff;
+  min-width: 92px;
+  box-shadow: 2px 0 0 #b5c9c1;
+}
+.change-timeline dl {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 8px;
+  font-size: 12px;
+  padding: 12px;
+  background: #f5f8f6;
+}
+.change-timeline dt {
+  font-weight: 600;
+}
+.change-timeline dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
