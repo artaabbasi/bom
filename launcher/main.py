@@ -16,13 +16,56 @@ import socket
 import threading
 import time
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 import webbrowser
 import logging
 import configparser
+import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime
 from logging.handlers import RotatingFileHandler
 
 CONFIG_PATH = (Path(sys.executable).parent if getattr(sys, 'frozen', False) else ROOT) / 'launcher.ini'
+SETTINGS_PATH = DATA / 'locations.json'
+
+
+def save_locations(database, media, initialized=False, path=SETTINGS_PATH):
+    database, media = Path(database).expanduser(), Path(media).expanduser()
+    if not database.is_absolute() or not media.is_absolute():
+        raise ValueError('مسیر دیتابیس و فایل‌ها باید کامل و مطلق باشد')
+    if database == media or database in media.parents:
+        raise ValueError('مسیر دیتابیس و پوشه فایل‌ها باید مجزا باشند')
+    value = {'database': str(database), 'media': str(media), 'initialized': initialized}
+    temporary = path.with_suffix('.tmp')
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
+    os.replace(temporary, path)
+    return value
+
+
+def apply_locations(value):
+    database, media = Path(value['database']), Path(value['media'])
+    if not database.is_absolute() or not media.is_absolute():
+        raise ValueError('مسیر ذخیره‌شده معتبر نیست')
+    if value.get('initialized') and (not database.is_file() or not media.is_dir()):
+        raise ValueError('دیتابیس یا پوشه فایل‌های قبلی در دسترس نیست؛ برای جلوگیری از ساخت داده خالی، اجرا متوقف شد')
+    database.parent.mkdir(parents=True, exist_ok=True)
+    media.mkdir(parents=True, exist_ok=True)
+    os.environ['DATABASE_URL'] = 'sqlite:///' + database.as_posix()
+    os.environ['STORAGE_PATH'] = str(media)
+    logging.info('محل پایدار داده‌ها: database=%s; media=%s', database, media)
+    return database
+
+
+def backup_database(database):
+    if not database.exists():
+        return
+    backup_dir = DATA / 'backups'
+    backup_dir.mkdir(exist_ok=True)
+    destination = backup_dir / (datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '.db')
+    logging.info('پشتیبان پیش از migration: %s', destination)
+    with closing(sqlite3.connect(database)) as source, closing(sqlite3.connect(destination)) as target:
+        source.backup(target)
 
 
 def configured_port(path=CONFIG_PATH):
@@ -149,8 +192,17 @@ class Launcher:
             self.step('خواندن تنظیمات پورت')
             self.port = configured_port()
             logging.info('تنظیمات: port=%s; config=%s; data=%s', self.port, CONFIG_PATH, DATA)
+            if not SETTINGS_PATH.exists():
+                self.events.put(('locations', None))
+                self.step('منتظر انتخاب محل پایدار داده‌ها')
+                return
+            locations = json.loads(SETTINGS_PATH.read_text(encoding='utf-8'))
+            database = apply_locations(locations)
+            self.step('پشتیبان دیتابیس پیش از ارتقا')
+            backup_database(database)
             self.step('ارتقای پایگاه داده')
             migrate()
+            save_locations(locations['database'], locations['media'], initialized=True)
             self.step('بررسی مدیر اولیه')
             missing = needs_admin()
             self.step('منتظر ساخت مدیر اولیه' if missing else 'مدیر موجود است؛ شروع سرویس')
@@ -162,6 +214,37 @@ class Launcher:
     def step(self, text):
         logging.info('مرحله: %s', text)
         self.events.put(('stage', text))
+
+    def locations_form(self):
+        self.progress.stop()
+        self.status.config(text='محل دائمی دیتابیس و فایل‌ها')
+        self.label('این انتخاب ذخیره می‌شود؛ اجراهای بعدی همان داده‌ها را باز می‌کنند', 10, parent=self.body).pack(anchor='e')
+        fields = []
+        for title, default, is_file in [('فایل دیتابیس (موجود یا جدید)', DATA / 'bom.db', True), ('پوشه فایل‌ها و مدیا', DATA / 'storage', False)]:
+            self.label(title, parent=self.body).pack(anchor='e', pady=(10, 0))
+            row = tk.Frame(self.body, bg='#101b30')
+            row.pack(fill='x', pady=4)
+            field = tk.Entry(row, font=('Segoe UI', 11))
+            field.insert(0, str(default))
+            field.pack(side='left', fill='x', expand=True, ipady=8)
+            def browse(entry=field, file=is_file):
+                selected = (filedialog.asksaveasfilename(title='انتخاب دیتابیس موجود یا جدید', defaultextension='.db', confirmoverwrite=False) if file else filedialog.askdirectory())
+                if selected:
+                    entry.delete(0, 'end')
+                    entry.insert(0, selected)
+            self.button('انتخاب', browse, row).pack(side='right')
+            fields.append(field)
+        self.label('برای داده قبلی، دیتابیس و پوشه مدیای مربوط به همان نسخه را انتخاب کنید', 10, '#9eafc9', self.body).pack(anchor='e', pady=10)
+        def submit():
+            try:
+                save_locations(fields[0].get(), fields[1].get())
+                for child in self.body.winfo_children():
+                    child.destroy()
+                self.progress.start()
+                threading.Thread(target=self.prepare, daemon=True).start()
+            except Exception as exc:
+                messagebox.showerror('محل ذخیره داده‌ها', str(exc))
+        self.button('ذخیره مسیرها و ادامه', submit).pack(anchor='e', pady=10)
 
     def admin_form(self):
         self.progress.stop()
@@ -251,6 +334,8 @@ class Launcher:
             self.button('کپی', lambda u=url: self.copy(u), row).pack(side='right', padx=4)
         self.label('دسترسی شبکه به اجازه Windows Firewall و اتصال یکسان نیاز دارد', 10, '#9eafc9', self.body).pack(anchor='e', pady=15)
         self.button('پوشه داده‌ها و گزارش', lambda: os.startfile(DATA)).pack(anchor='e')
+        self.label('دیتابیس: ' + os.environ['DATABASE_URL'].removeprefix('sqlite:///'), 9, '#9eafc9', self.body).pack(anchor='e')
+        self.label('فایل‌ها: ' + os.environ['STORAGE_PATH'], 9, '#9eafc9', self.body).pack(anchor='e')
 
     def copy(self, value):
         self.root.clipboard_clear()
@@ -265,6 +350,7 @@ class Launcher:
                     self.stage_started = time.monotonic()
                     self.detail.config(text=detail)
                 elif kind == 'admin': self.admin_form()
+                elif kind == 'locations': self.locations_form()
                 elif kind == 'start': self.start()
                 elif kind == 'ready': self.ready()
                 elif kind == 'error':

@@ -2,11 +2,38 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+import sqlite3
 os.environ['BOM_DATA_DIR'] = tempfile.mkdtemp(prefix='bom-launcher-test-')
-from launcher.main import migrate, needs_admin, create_admin, application, DATA, configured_port, bind_server
+from launcher.main import migrate, needs_admin, create_admin, application, DATA, configured_port, bind_server, save_locations, apply_locations, backup_database
 from fastapi.testclient import TestClient
 
 class LauncherTests(unittest.TestCase):
+    def test_persistent_locations_and_missing_data_guard(self):
+        folder = Path(tempfile.mkdtemp())
+        database, media = folder / 'chosen.db', folder / 'media'
+        settings = folder / 'locations.json'
+        value = save_locations(database, media, path=settings)
+        with patch.dict(os.environ):
+            apply_locations(value)
+            with sqlite3.connect(database) as db:
+                db.execute('create table preserved(value text)')
+                db.execute("insert into preserved values ('keep-me')")
+            db.close()
+            (media / 'document.txt').write_text('keep-file')
+            value = save_locations(database, media, initialized=True, path=settings)
+            for _ in range(2):
+                apply_locations(value)
+                backup_database(database)
+            with sqlite3.connect(database) as db:
+                self.assertEqual(db.execute('select value from preserved').fetchone()[0], 'keep-me')
+            db.close()
+            self.assertEqual((media / 'document.txt').read_text(), 'keep-file')
+            database.rename(folder / 'moved.db')
+            with self.assertRaises(ValueError):
+                apply_locations(value)
+            self.assertFalse(database.exists())
+
     def test_fixed_port_and_conflict(self):
         path = DATA / 'test.ini'
         path.write_text('[server]\nport = 18372\n', encoding='utf-8')
