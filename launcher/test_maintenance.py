@@ -1,3 +1,5 @@
+import os
+import subprocess
 import hashlib
 import io
 import json
@@ -7,9 +9,22 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
-from launcher.maintenance import full_backup, download_update, BINARY_URL, version_tuple
+from launcher.maintenance import full_backup, download_update, BINARY_URL, version_tuple, schedule_replacement
 
 class MaintenanceTests(unittest.TestCase):
+    def test_restart_discards_inherited_onefile_runtime(self):
+        root=Path(tempfile.mkdtemp())
+        inherited={'_PYI_APPLICATION_HOME_DIR':str(root/'deleted-runtime'),
+                   '_PYI_ARCHIVE_FILE':str(root/'BoM.exe'),'_PYI_PARENT_PROCESS_LEVEL':'1',
+                   '_MEIPASS2':str(root/'deleted-runtime'),'BOM_DATA_DIR':str(root/'data')}
+        with patch.dict(os.environ,inherited),patch('subprocess.Popen') as popen:
+            schedule_replacement(root/'BoM.exe',root/'next.exe',12345,root)
+        environment=popen.call_args.kwargs['env']
+        self.assertEqual(environment['PYINSTALLER_RESET_ENVIRONMENT'],'1')
+        self.assertEqual(environment['BOM_DATA_DIR'],inherited['BOM_DATA_DIR'])
+        self.assertFalse(any(key.startswith('_PYI_') or key=='_MEIPASS2' for key in environment))
+        self.assertIn('Wait-Process -Id 12345',(root/'apply-update.ps1').read_text(encoding='utf-8-sig'))
+
     def test_complete_backup_and_restore(self):
         root=Path(tempfile.mkdtemp())
         db=root/'source.db'; media=root/'files'; media.mkdir()
