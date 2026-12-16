@@ -43,4 +43,19 @@ class MaintenanceTests(unittest.TestCase):
         self.assertFalse((root/'BoM.next.exe').exists())
         self.assertGreater(version_tuple('1.10.0'),version_tuple('1.2.0'))
 
+    def test_ranged_download_reassembles_verified_binary(self):
+        root=Path(tempfile.mkdtemp()); data=b'MZ'+b'x'*(1024*1024+10)
+        manifest={'url':BINARY_URL,'sha256':hashlib.sha256(data).hexdigest()}
+        def response(request, **kwargs):
+            if isinstance(request,str):
+                result=io.BytesIO(b'')
+                result.headers={'Content-Length':str(len(data)),'Accept-Ranges':'bytes'}
+            else:
+                start,end=map(int,request.get_header('Range').split('=')[1].split('-'))
+                result=io.BytesIO(data[start:end+1]); result.status=206
+                result.headers={'Content-Range':f'bytes {start}-{end}/{len(data)}'}
+            return result
+        with patch('urllib.request.urlopen',side_effect=response):
+            self.assertEqual(download_update(manifest,root).read_bytes(),data)
+
 if __name__=='__main__': unittest.main()

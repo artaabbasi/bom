@@ -1,8 +1,10 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 function CheckExit { if ($LASTEXITCODE -ne 0) { throw "Build failed: $LASTEXITCODE" } }
-py -3.12 -m venv .venv
-CheckExit
+if (-not (Test-Path -LiteralPath .venv/Scripts/python.exe)) {
+    py -3.12 -m venv .venv
+    CheckExit
+}
 & ./.venv/Scripts/python.exe -m pip install -r launcher/requirements-windows.lock
 CheckExit
 Push-Location frontend

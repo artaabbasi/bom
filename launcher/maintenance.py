@@ -13,8 +13,9 @@ import urllib.request
 import zipfile
 from contextlib import closing
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
-VERSION = '1.1.0'
+VERSION = '1.1.1'
 MANIFEST_URL = 'https://raw.githubusercontent.com/artaabbasi/bom/refs/heads/main/launcher-release.json'
 BINARY_URL = 'https://raw.githubusercontent.com/artaabbasi/bom/refs/heads/main/BoM.exe'
 
@@ -90,14 +91,53 @@ def download_update(manifest, directory):
     target = directory / 'BoM.next.exe'
     digest = hashlib.sha256()
     try:
-        with urllib.request.urlopen(BINARY_URL, timeout=30) as response, target.open('wb') as output:
-            total = 0
-            while chunk := response.read(256 * 1024):
-                total += len(chunk)
-                if total > 150 * 1024 * 1024:
-                    raise ValueError('Update exceeds size limit')
-                output.write(chunk)
-                digest.update(chunk)
+        with urllib.request.urlopen(BINARY_URL, timeout=30) as response:
+            length = int(getattr(response, 'headers', {}).get('Content-Length', '0'))
+            ranged = getattr(response, 'headers', {}).get('Accept-Ranges') == 'bytes' and length > 1024 * 1024
+            if length > 150 * 1024 * 1024:
+                raise ValueError('Update exceeds size limit')
+            if not ranged:
+                with target.open('wb') as output:
+                    total = 0
+                    while chunk := response.read(64 * 1024):
+                        total += len(chunk)
+                        if total > 150 * 1024 * 1024:
+                            raise ValueError('Update exceeds size limit')
+                        output.write(chunk)
+                        digest.update(chunk)
+                        logging.info('دریافت آپدیت: %s bytes', total)
+        if ranged:
+            with tempfile.TemporaryDirectory(dir=directory) as work:
+                ranges = [(start, min(start + 1024 * 1024, length) - 1) for start in range(0, length, 1024 * 1024)]
+                def fetch(bounds):
+                    start, end = bounds
+                    request = urllib.request.Request(BINARY_URL, headers={'Range': f'bytes={start}-{end}'})
+                    piece = Path(work) / str(start)
+                    deadline = time.monotonic() + 180
+                    with urllib.request.urlopen(request, timeout=30) as response, piece.open('wb') as output:
+                        if response.status != 206 or response.headers.get('Content-Range') != f'bytes {start}-{end}/{length}':
+                            raise ValueError('Server returned invalid download range')
+                        size = 0
+                        while chunk := response.read(64 * 1024):
+                            size += len(chunk)
+                            if size > end - start + 1 or time.monotonic() > deadline:
+                                raise TimeoutError('Update range too large or too slow')
+                            output.write(chunk)
+                        if size != end - start + 1:
+                            raise ValueError('Incomplete update range')
+                    return size
+                with ThreadPoolExecutor(max_workers=12) as executor:
+                    futures = [executor.submit(fetch, bounds) for bounds in ranges]
+                    total = 0
+                    for future in as_completed(futures):
+                        total += future.result()
+                        logging.info('دریافت آپدیت: %s / %s bytes', total, length)
+                with target.open('wb') as output:
+                    for start, _ in ranges:
+                        with (Path(work) / str(start)).open('rb') as piece:
+                            while chunk := piece.read(256 * 1024):
+                                output.write(chunk)
+                                digest.update(chunk)
         if digest.hexdigest().lower() != manifest['sha256'].lower():
             raise ValueError('Update checksum mismatch')
         with target.open('rb') as binary:
