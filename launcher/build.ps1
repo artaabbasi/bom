@@ -20,3 +20,10 @@ CheckExit
 
 Copy-Item -LiteralPath dist/BoM.exe -Destination BoM.exe -Force
 (Get-FileHash BoM.exe -Algorithm SHA256).Hash | Set-Content BoM.exe.sha256
+$binary = Get-Item BoM.exe
+$release = [ordered]@{
+    version = (& ./.venv/Scripts/python.exe -c 'from launcher.maintenance import VERSION; print(VERSION)').Trim()
+    sha256 = (Get-FileHash $binary.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    url = 'https://raw.githubusercontent.com/artaabbasi/bom/refs/heads/main/BoM.exe'
+}
+$release | ConvertTo-Json | Set-Content -Encoding utf8 launcher-release.json

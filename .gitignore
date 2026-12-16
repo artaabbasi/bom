@@ -40,3 +40,6 @@ demo/.render/
 
 /build/
 /BoM.spec
+
+*.exe.previous
+launcher-release.json.tmp

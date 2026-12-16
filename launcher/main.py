@@ -25,6 +25,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
+from launcher.maintenance import VERSION, full_backup, read_manifest, version_tuple, download_update, schedule_replacement
 
 CONFIG_PATH = (Path(sys.executable).parent if getattr(sys, 'frozen', False) else ROOT) / 'launcher.ini'
 SETTINGS_PATH = DATA / 'locations.json'
@@ -151,12 +152,14 @@ class Launcher:
         self.server = None
         self.sock = None
         self.closing = False
+        self.maintenance = False
+        self.applying_update = False
         self.stage = 'شروع برنامه'
         self.stage_started = time.monotonic()
         self.last_heartbeat = self.stage_started
         self.root = tk.Tk()
         self.root.title('کارگاه | مدیریت قطعات و BOM')
-        self.root.geometry('760x720')
+        self.root.geometry('800x900')
         self.root.minsize(720, 680)
         self.root.configure(bg='#101b30')
         style = ttk.Style()
@@ -176,6 +179,13 @@ class Launcher:
         self.detail = self.label('', 10, '#9eafc9')
         self.detail.pack(anchor='e')
         self.button('باز کردن فایل لاگ', lambda: os.startfile(DATA / 'launcher.log'), self.frame).pack(anchor='e', pady=4)
+        actions = tk.Frame(self.frame, bg='#101b30')
+        actions.pack(fill='x')
+        self.backup_button = self.button('بکاپ کامل', lambda: self.maintain(False), actions)
+        self.backup_button.pack(side='right', padx=4)
+        self.update_button = self.button('بررسی و نصب نسخه جدید', lambda: self.maintain(True), actions)
+        self.update_button.pack(side='right', padx=4)
+        self.label('نسخه ' + VERSION, 9, parent=actions).pack(side='left')
         self.label('با بستن این پنجره سرویس متوقف می‌شود', 10, '#9eafc9').pack(side='bottom', anchor='e')
         self.root.protocol('WM_DELETE_WINDOW', self.close)
         self.root.after(100, self.poll)
@@ -198,8 +208,9 @@ class Launcher:
                 return
             locations = json.loads(SETTINGS_PATH.read_text(encoding='utf-8'))
             database = apply_locations(locations)
-            self.step('پشتیبان دیتابیس پیش از ارتقا')
-            backup_database(database)
+            if database.exists():
+                self.step('بکاپ کامل دیتابیس و مدیا پیش از ارتقا')
+                full_backup(locations, DATA / 'backups', CONFIG_PATH, SETTINGS_PATH)
             self.step('ارتقای پایگاه داده')
             migrate()
             save_locations(locations['database'], locations['media'], initialized=True)
@@ -293,7 +304,7 @@ class Launcher:
                         self.events.put(('ready', None))
                         thread.join()
                         self.server = None
-                        if not self.closing:
+                        if not self.closing and not self.maintenance:
                             self.events.put(('error', 'سرویس متوقف شد؛ گزارش را بررسی کنید'))
                         return
                     if not thread.is_alive():
@@ -341,6 +352,56 @@ class Launcher:
         self.root.clipboard_clear()
         self.root.clipboard_append(value)
 
+    def maintain(self, update):
+        if self.maintenance or not self.server or not self.server.started:
+            messagebox.showinfo('نگهداری', 'ابتدا منتظر آماده‌شدن سرویس بمانید')
+            return
+        if update and not getattr(sys, 'frozen', False):
+            messagebox.showinfo('به‌روزرسانی', 'به‌روزرسانی خودکار فقط در نسخه EXE فعال است')
+            return
+        self.maintenance = True
+        self.backup_button.config(state='disabled')
+        self.update_button.config(state='disabled')
+        def work():
+            stopped = False
+            replacing = False
+            try:
+                staged = None
+                if update:
+                    self.step('بررسی نسخه جدید از GitHub')
+                    manifest = read_manifest()
+                    if version_tuple(manifest['version']) <= version_tuple(VERSION):
+                        self.events.put(('notice', 'آخرین نسخه نصب است'))
+                        return
+                    self.step('دریافت و بررسی صحت نسخه جدید')
+                    staged = download_update(manifest, DATA / 'updates')
+                self.step('توقف سرویس برای بکاپ سازگار')
+                self.server.should_exit = True
+                for _ in range(600):
+                    if self.server is None:
+                        break
+                    time.sleep(.1)
+                else:
+                    raise TimeoutError('Server did not stop; backup cancelled')
+                stopped = True
+                self.step('بکاپ کامل دیتابیس، مدیا و تنظیمات')
+                locations = json.loads(SETTINGS_PATH.read_text(encoding='utf-8'))
+                backup = full_backup(locations, DATA / 'backups', CONFIG_PATH, SETTINGS_PATH)
+                if update:
+                    self.step('اعمال به‌روزرسانی؛ برنامه دوباره باز می‌شود')
+                    schedule_replacement(sys.executable, staged, os.getpid(), DATA)
+                    replacing = True
+                    self.events.put(('exit-update', None))
+                else:
+                    self.events.put(('notice', 'بکاپ کامل ساخته شد: ' + str(backup)))
+            except Exception as exc:
+                logging.exception('Maintenance failed')
+                self.events.put(('notice', 'عملیات انجام نشد؛ نسخه فعلی و داده‌ها حفظ شدند: ' + str(exc)))
+            finally:
+                if not replacing:
+                    self.events.put(('maintenance-done', stopped))
+        threading.Thread(target=work, daemon=True).start()
+
     def poll(self):
         try:
             while True:
@@ -353,6 +414,16 @@ class Launcher:
                 elif kind == 'locations': self.locations_form()
                 elif kind == 'start': self.start()
                 elif kind == 'ready': self.ready()
+                elif kind == 'notice': messagebox.showinfo('نگهداری کارگاه', detail)
+                elif kind == 'exit-update':
+                    self.applying_update = True
+                    self.close()
+                elif kind == 'maintenance-done':
+                    self.maintenance = False
+                    self.backup_button.config(state='normal')
+                    self.update_button.config(state='normal')
+                    if detail:
+                        self.start()
                 elif kind == 'error':
                     self.progress.stop()
                     self.status.config(text=detail, fg='#ff8f9c')
@@ -368,6 +439,9 @@ class Launcher:
             self.root.after(100, self.poll)
 
     def close(self):
+        if self.maintenance and not self.applying_update:
+            messagebox.showinfo('نگهداری', 'عملیات نگهداری در جریان است؛ منتظر پایان آن بمانید')
+            return
         logging.info('توقف: درخواست بستن پنجره و خاموش‌کردن سرویس')
         self.closing = True
         if self.server:
