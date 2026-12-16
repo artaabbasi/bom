@@ -37,3 +37,6 @@ demo/ui/
 demo/.render/
 
 ~$*
+
+/build/
+/BoM.spec
