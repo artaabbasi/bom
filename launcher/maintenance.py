@@ -15,7 +15,7 @@ from contextlib import closing
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-VERSION = '1.1.1'
+VERSION = '1.2.0'
 MANIFEST_URL = 'https://raw.githubusercontent.com/artaabbasi/bom/refs/heads/main/launcher-release.json'
 BINARY_URL = 'https://raw.githubusercontent.com/artaabbasi/bom/refs/heads/main/BoM.exe'
 
@@ -177,4 +177,3 @@ try {
 }
 ''', encoding='utf-8-sig')
     subprocess.Popen(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script)], creationflags=subprocess.CREATE_NO_WINDOW)
-

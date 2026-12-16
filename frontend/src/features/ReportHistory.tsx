@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import {viewTop} from "./view-navigation";
+import React, { useEffect, useRef, useState } from "react";
 import { Api, Row, count, decimal, FeatureEmpty } from "./shared";
 import "./production-tools.css";
 import { dualDate, dualTimestamp } from "./calendar";
@@ -52,11 +53,13 @@ export default function ReportHistory({
       controller.abort();
     };
   }, [query, page, version, revision]);
+  const listScroll=useRef(0);
   async function show(id: number) {
+    if(!detail)listScroll.current=window.scrollY;
     setBusy(true);
     setError("");
     try {
-      setDetail(await api("/reports/history/" + id));
+      setDetail(await api("/reports/history/" + id));viewTop();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -90,6 +93,7 @@ export default function ReportHistory({
   }
   return (
     <section className="card report-history" id="production-report-history">
+      <div hidden={Boolean(detail)}>
       <div className="card-heading">
         <div>
           <h2>سوابق گزارش‌ها و سفارش‌ها</h2>
@@ -214,13 +218,14 @@ export default function ReportHistory({
           </button>
         </div>
       </div>
+      </div>
       {detail && (
         <div className="saved-report-detail">
           <div className="section-heading">
             <h3>
               گزارش {count(detail.id)} · {detail.part_name}
             </h3>
-            <button onClick={() => setDetail(null)}>بستن جزئیات</button>
+            <button onClick={() => {setDetail(null);requestAnimationFrame(()=>window.scrollTo(0,listScroll.current));}}>بازگشت به فهرست گزارش‌ها</button>
           </div>
           <dl className="saved-order-data">
             <div>

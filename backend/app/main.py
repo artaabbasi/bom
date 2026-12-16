@@ -417,3 +417,5 @@ def move_catalog_item(data:CatalogMove,s=Depends(db)):
 from . import orders_api  # noqa: E402,F401
 
 from . import changes  # noqa: E402,F401
+
+from . import import_api  # noqa: E402,F401

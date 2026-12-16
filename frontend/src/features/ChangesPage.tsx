@@ -1,3 +1,4 @@
+import {requestLeave, useUnsavedChanges, viewTop} from "./view-navigation";
 import React, { useEffect, useRef, useState } from "react";
 import { Api, Row, decimal } from "./shared";
 import { dualTimestamp as formatTimestamp } from "./calendar";
@@ -78,6 +79,9 @@ export default function ChangesPage({
           : payload,
       )
     : [];
+  const dirty = Boolean(selected && editable && (JSON.stringify(payload)!==JSON.stringify(draftInput(selected.payload)) || note!==selected.note));
+  useUnsavedChanges(dirty || Boolean(review));
+  const listScroll=useRef(0);
   const listSequence = useRef(0);
   const openSequence = useRef(0);
   function adopt(row: Row) {
@@ -122,7 +126,9 @@ export default function ChangesPage({
     const sequence = ++openSequence.current;
     const row = await api("/changes/" + id);
     if (sequence === openSequence.current) {
+      if(!latest.current.selected)listScroll.current=window.scrollY;
       adopt(row);
+      viewTop();
       setError("");
     }
   }
@@ -272,7 +278,7 @@ export default function ChangesPage({
   }
   return (
     <div className="changes-workspace">
-      <section className="card">
+      <section className="card" hidden={Boolean(selected)}>
         <div className="card-heading">
           <div>
             <h2>{admin ? "بررسی درخواست‌ها و تغییرات" : "درخواست‌های من"}</h2>
@@ -397,7 +403,7 @@ export default function ChangesPage({
                 نسخه {selected.version}
               </p>
             </div>
-            <button onClick={() => setSelected(null)}>بستن</button>
+            <button disabled={busy} onClick={() => {if(requestLeave()){setSelected(null);setReview("");requestAnimationFrame(()=>window.scrollTo(0,listScroll.current));}}}>بازگشت به فهرست درخواست‌ها</button>
           </div>
           <div
             className={"change-state-banner " + selected.status}
@@ -436,6 +442,7 @@ export default function ChangesPage({
                 });
               }}
             >
+              {payload.category_request_id && <p role="note">دسته والد از درخواست #{payload.category_request_id} تعیین می‌شود. ابتدا آن درخواست را تأیید کنید؛ انتخاب دسته زیر پس از تأیید والد جایگزین می‌شود.</p>}
               <fieldset disabled={!editable || busy} className="change-fields">
                 {selected.entity_type === "part" && (
                   <label>

@@ -40,6 +40,7 @@ def editable_payload(snap):
 class Payload(BaseModel):
     model_config=ConfigDict(extra='forbid')
     fields: dict
+    category_request_id: int|None=None
     bom: list[dict]=Field(default_factory=list, max_length=1000)
     documents: list[dict]=Field(default_factory=list, max_length=500)
 
@@ -52,7 +53,7 @@ def normalize(kind, raw):
         if not fields['name'].strip() or (kind=='part' and not fields['code'].strip()):fail('نام و کد نباید خالی باشند')
         if kind=='category':
             if data.bom or data.documents:fail('روابط قطعه برای دسته مجاز نیست')
-            return {'fields':fields}
+            return {'fields':fields, **({'category_request_id':data.category_request_id} if data.category_request_id else {})}
         bom=[]; seen=set()
         for line in data.bom:
             if set(line)-set(LineInput.model_fields):fail('فیلد ناشناخته در BOM')
@@ -67,12 +68,16 @@ def normalize(kind, raw):
             value=int(doc.get(key) or 0)
             if value<=0 or (key,value) in seen:fail('شناسه سند نامعتبر یا تکراری است')
             seen.add((key,value)); docs.append({**item,key:value})
-        return dict(fields=fields,bom=sorted(bom,key=lambda x:x['component_part_id']),documents=docs)
+        return dict(fields=fields,bom=sorted(bom,key=lambda x:x['component_part_id']),documents=docs, **({'category_request_id':data.category_request_id} if data.category_request_id else {}))
     except (ValidationError,ValueError,TypeError) as e:
         raise HTTPException(422,'اطلاعات پیش‌نویس معتبر نیست: '+str(e))
 
 def validate_and_apply(s, kind, entity_id, payload, request_id=None):
-    fields=payload['fields']
+    fields=dict(payload['fields'])
+    if payload.get('category_request_id'):
+        dependency=get(s,ChangeRequest,payload['category_request_id'])
+        if dependency.entity_type!='category' or dependency.status!='approved':conflict('ابتدا پیش‌نویس دسته والد را تأیید کنید')
+        fields['parent_id' if kind=='category' else 'category_id']=dependency.entity_id
     if kind=='category':
         parent=fields['parent_id']; visited=set()
         while parent is not None:

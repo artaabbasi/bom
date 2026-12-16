@@ -1,3 +1,4 @@
+import {requestLeave, useUnsavedChanges, viewTop} from "./view-navigation";
 import {compactDecimal} from "./number-format";
 import React, { useEffect, useRef, useState } from "react";
 import { Api, Row, count, decimal } from "./shared";
@@ -32,6 +33,9 @@ export default function OrdersPage({ api, admin }: { api: Api; admin: boolean })
   const [query, setQuery] = useState(""), [page, setPage] = useState(1), [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false), [loading, setLoading] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState("");
   const [tab, setTab] = useState("total"), [dirty, setDirty] = useState(false);
+  const [editorOpen,setEditorOpen]=useState(false);
+  const listScroll=useRef(0);
+  useUnsavedChanges(dirty);
   const editor = useRef<HTMLElement>(null);
   useEffect(() => {
     const controller = new AbortController(); setLoading(true);
@@ -43,15 +47,17 @@ export default function OrdersPage({ api, admin }: { api: Api; admin: boolean })
   async function act(work: () => Promise<void>) { setBusy(true); setError(""); setMessage(""); try { await work(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }
   function reset() { setEditing(null); setForm({ order_number: "", title: "", customer_name: "", notes: "" }); setStages([blank()]); setResult(null); setDirty(false); setMessage("");setError(""); }
   async function open(id: number) {
-    await act(async () => { const order = await api("/orders/" + id); setEditing(order); setForm({ order_number: order.order_number, title: order.title, customer_name: order.customer_name, notes: order.notes }); setStages(order.stages.map((s: Row) => ({ ...s, key: sequence.current++, part_id: String(s.part_id), quantity: compactDecimal(s.quantity) }))); setResult(order.result); setDirty(false); setTab("total"); editor.current?.scrollIntoView({ behavior: "smooth", block: "start" }); });
+    if(!requestLeave())return;
+    listScroll.current=window.scrollY;
+    await act(async () => { const order = await api("/orders/" + id); setEditing(order); setForm({ order_number: order.order_number, title: order.title, customer_name: order.customer_name, notes: order.notes }); setStages(order.stages.map((s: Row) => ({ ...s, key: sequence.current++, part_id: String(s.part_id), quantity: compactDecimal(s.quantity) }))); setResult(order.result); setDirty(false); setTab("total"); setEditorOpen(true);viewTop(); });
   }
   async function download(order: Row) {
     await act(async () => { const blob = await api(`/orders/${order.id}/excel`, "GET", undefined, true); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `production-order-${order.id}-v${order.version}.xlsx`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
   }
   const payload = () => ({ ...form, stages: stages.map(({ key, ...s }) => ({ ...s, part_id: Number(s.part_id) })), ...(editing ? { version: editing.version } : {}) });
   return <div className="orders-workspace">
-    <section className="card orders-editor" ref={editor} aria-label="تعریف سفارش و مراحل تولید">
-      <div className="card-heading"><div><span className="order-eyebrow">سفارش و برنامه تولید</span><h2>{editing ? `ویرایش سفارش ${editing.order_number}` : "سفارش جدید"}</h2><p>هر ردیف، مقدار یک محصول برای یک موعد تولید است. برای تقسیم یک محصول بین چند موعد، مرحله اضافه کنید.</p></div><button type="button" disabled={busy} onClick={reset}>سفارش جدید</button></div>
+    <section hidden={!editorOpen} className="card orders-editor" ref={editor} aria-label="تعریف سفارش و مراحل تولید">
+      <div className="card-heading"><div><span className="order-eyebrow">سفارش و برنامه تولید</span><h2>{editing ? `ویرایش سفارش ${editing.order_number}` : "سفارش جدید"}</h2><p>هر ردیف، مقدار یک محصول برای یک موعد تولید است. برای تقسیم یک محصول بین چند موعد، مرحله اضافه کنید.</p></div><button type="button" disabled={busy} onClick={()=>{if(requestLeave()){reset();setEditorOpen(false);requestAnimationFrame(()=>window.scrollTo(0,listScroll.current));}}}>بازگشت به فهرست سفارش‌ها</button></div>
       {error && <div role="alert" className="order-error">{error}</div>}
       {message && <div role="status" className="order-message">{message}</div>}
       <form onSubmit={e => { e.preventDefault(); if (stages.some(s => !s.part_id)) { setError("محصول همه مراحل را انتخاب کنید."); return; } const action = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value"); void act(async () => { if (action === "preview") { setResult(await api("/orders/preview", "POST", payload())); setTab("total"); setMessage("پیش‌نمایش محاسبه شد؛ برای نگهداری سفارش، ذخیره را بزنید."); } else { const saved = await api("/orders" + (editing ? "/" + editing.id : ""), editing ? "PUT" : "POST", payload()); setEditing(saved);setResult(saved.result);setDirty(false);setRefresh(r => r + 1);setMessage("سفارش و محاسبات آن ذخیره شد. Excel همین نسخه آماده دریافت است."); } }); }}>
@@ -71,7 +77,7 @@ export default function OrdersPage({ api, admin }: { api: Api; admin: boolean })
         {editing && <p className="order-snapshot-note">نسخه {count(editing.version)} ذخیره شده است. ذخیره تغییرات، نیازها را از BOM فعلی دوباره محاسبه می‌کند.{dirty ? " تغییرات فعلی هنوز ذخیره نشده‌اند." : ""}</p>}
       </form>
     </section>
-    {result && <section className="card order-results"><div className="card-heading"><div><h2>نیاز ناخالص سفارش</h2></div>{editing && !dirty && <button className="primary" disabled={busy} onClick={() => void download(editing)}>دریافت Excel سفارش</button>}</div>
+    {editorOpen && result && <section className="card order-results"><div className="card-heading"><div><h2>نیاز ناخالص سفارش</h2></div>{editing && !dirty && <button className="primary" disabled={busy} onClick={() => void download(editing)}>دریافت Excel سفارش</button>}</div>
       {result.incomplete && <div className="order-error" role="alert">BOM ناقص برای: {result.missing.join("، ")}</div>}
       <div className="order-products">{result.products.map((p: Row) => <div key={p.part_id}><span>{p.name}</span><strong>{decimal(p.quantity)} <small>{p.unit}</small></strong><bdi>{p.code}</bdi></div>)}</div>
       <div className="order-result-tabs" role="tablist" aria-label="نمای نیاز سفارش"><button type="button" role="tab" aria-selected={tab === "total"} onClick={() => setTab("total")}>جمع کل سفارش</button><button type="button" role="tab" aria-selected={tab === "dates"} onClick={() => setTab("dates")}>به تفکیک موعد ({count(result.by_date.length)})</button><button type="button" role="tab" aria-selected={tab === "stages"} onClick={() => setTab("stages")}>به تفکیک مرحله</button></div>
@@ -79,9 +85,9 @@ export default function OrdersPage({ api, admin }: { api: Api; admin: boolean })
       {tab === "dates" && result.by_date.map((bucket: Row) => <details className="order-date-bucket" key={bucket.due_date} open><summary>موعد تولید: {dueText(bucket.due_date)}</summary>{bucket.products?.map((p:Row)=><details className="order-product-bucket" key={p.code} open><summary>{p.name} — {decimal(p.quantity)} {p.unit} <bdi>{p.code}</bdi></summary>{p.sections.map((section:Row)=><details className="order-section-bucket" key={section.code}><summary>{section.name} — {decimal(section.quantity)} {section.unit}<bdi>{section.code}</bdi></summary><NeedsTable rows={section.totals} /></details>)}</details>) || <NeedsTable rows={bucket.totals}/>}</details>)}
       {tab === "stages" && result.stages.map((s: Row) => <details className="order-date-bucket" key={s.index}><summary>مرحله {count(s.index)}: {s.label || s.name} — {decimal(s.quantity)} {s.unit} — {dueText(s.due_date)}</summary><p>{s.name} <bdi>{s.code}</bdi></p><NeedsTable rows={s.totals} /></details>)}
     </section>}
-    <section className="card orders-history"><div className="card-heading"><div><h2>سفارش‌های ذخیره‌شده</h2><p>{admin ? "سفارش‌های همه کاربران" : "سفارش‌های شما"}؛ برای تغییر محصول، مقدار یا موعد، سفارش را باز کنید.</p></div><button disabled={busy || loading} onClick={() => setRefresh(r => r + 1)}>به‌روزرسانی</button></div>
-      <label className="orders-search">جست‌وجوی سفارش<input value={query} placeholder="شماره، عنوان یا سفارش‌دهنده" onChange={e => {setQuery(e.target.value);setPage(1);}} /></label>
-      {loading ? <p role="status">در حال دریافت سفارش‌ها…</p> : orders.items.length ? <div className="order-table-scroll"><table><thead><tr><th>شماره سفارش</th><th>عنوان و سفارش‌دهنده</th><th>مراحل</th><th>بازه موعد تولید</th><th>نسخه</th><th>عملیات</th></tr></thead><tbody>{orders.items.map((o: Row) => <tr key={o.id}><td><bdi>{o.order_number}</bdi></td><td><strong>{o.title}</strong><small>{o.customer_name || "—"}</small></td><td>{count(o.stage_count)}</td><td>{dueText(o.first_due_date)}{o.last_due_date !== o.first_due_date && <> تا {dueText(o.last_due_date)}</>}</td><td>{count(o.version)}</td><td><div className="order-row-actions"><button disabled={busy} onClick={() => void open(o.id)}>بازکردن و ویرایش</button><button disabled={busy} onClick={() => void download(o)}>Excel</button></div></td></tr>)}</tbody></table></div> : <p className="order-empty">سفارشی یافت نشد. مشخصات و مراحل سفارش را در فرم بالا وارد کنید.</p>}
+    <section hidden={editorOpen} className="card orders-history"><div className="card-heading"><div><h2>سفارش‌های ذخیره‌شده</h2><p>{admin ? "سفارش‌های همه کاربران" : "سفارش‌های شما"}؛ برای تغییر محصول، مقدار یا موعد، سفارش را باز کنید.</p></div><button className="primary" disabled={busy} onClick={()=>{if(requestLeave()){listScroll.current=window.scrollY;reset();setEditorOpen(true);viewTop();}}}>سفارش جدید</button><button disabled={busy || loading} onClick={() => setRefresh(r => r + 1)}>به‌روزرسانی</button></div>
+      {error && !editorOpen && <p role="alert">{error}</p>}<label className="orders-search">جست‌وجوی سفارش<input value={query} placeholder="شماره، عنوان یا سفارش‌دهنده" onChange={e => {setQuery(e.target.value);setPage(1);}} /></label>
+      {loading ? <p role="status">در حال دریافت سفارش‌ها…</p> : orders.items.length ? <div className="order-table-scroll"><table><thead><tr><th>شماره سفارش</th><th>عنوان و سفارش‌دهنده</th><th>مراحل</th><th>بازه موعد تولید</th><th>نسخه</th><th>عملیات</th></tr></thead><tbody>{orders.items.map((o: Row) => <tr key={o.id}><td><bdi>{o.order_number}</bdi></td><td><strong>{o.title}</strong><small>{o.customer_name || "—"}</small></td><td>{count(o.stage_count)}</td><td>{dueText(o.first_due_date)}{o.last_due_date !== o.first_due_date && <> تا {dueText(o.last_due_date)}</>}</td><td>{count(o.version)}</td><td><div className="order-row-actions"><button disabled={busy} onClick={() => void open(o.id)}>بازکردن و ویرایش</button><button disabled={busy} onClick={() => void download(o)}>Excel</button></div></td></tr>)}</tbody></table></div> : <p className="order-empty">سفارشی یافت نشد. برای تعریف مراحل، «سفارش جدید» را بزنید.</p>}
       <div className="order-pagination"><span>{count(orders.total)} سفارش</span><button disabled={page === 1 || loading} onClick={() => setPage(p => p - 1)}>قبلی</button><span>صفحه {count(page)}</span><button disabled={page * 25 >= orders.total || loading} onClick={() => setPage(p => p + 1)}>بعدی</button></div>
     </section>
   </div>;

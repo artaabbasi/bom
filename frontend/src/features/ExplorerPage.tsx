@@ -1,3 +1,4 @@
+import {requestLeave, useUnsavedChanges} from "./view-navigation";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Api, Row, count, Glyph, FeatureEmpty, FeatureError } from "./shared";
 import { catalogIndex, categoryPath, descendants, normalize } from "./catalog";
@@ -144,13 +145,17 @@ export default function ExplorerPage({
         return next;
       });
   }
+  const [editorDirty,setEditorDirty]=useState(false);
+  useUnsavedChanges(editorDirty && Boolean(editor));
   function create(mode: "part" | "category", parent: number | null) {
     if (saving) return;
+    setEditorDirty(false);
     setFormError("");
     setEditor({ mode, parent });
   }
   function moveEditor(item: Row) {
     if (saving) return;
+    setEditorDirty(false);
     setFormError("");
     setEditor({
       mode: "move",
@@ -854,8 +859,8 @@ export default function ExplorerPage({
         className="ct-dialog"
         aria-labelledby="ct-editor-title"
         onCancel={(e) => {
-          if (saving) e.preventDefault();
-          else setEditor(null);
+          if (saving || !requestLeave()) e.preventDefault();
+          else {setEditorDirty(false);setEditor(null);}
         }}
         onClose={() => {
           if (!saving) setEditor(null);
@@ -873,7 +878,7 @@ export default function ExplorerPage({
             className="icon-button"
             disabled={saving}
             aria-label="بستن فرم"
-            onClick={() => setEditor(null)}
+            onClick={() => {if(requestLeave()){setEditorDirty(false);setEditor(null);}}}
           >
             ×
           </button>
@@ -881,6 +886,7 @@ export default function ExplorerPage({
         {editor && (
           <form
             key={editor.mode + ":" + editor.parent + ":" + editor.item?.id}
+            onChange={()=>setEditorDirty(true)}
             onSubmit={submit}
           >
             {editor.mode !== "move" && (
@@ -969,7 +975,7 @@ export default function ExplorerPage({
                         ? "ایجاد قطعه"
                         : "ایجاد دسته"}
                 </button>
-                <button type="button" onClick={() => setEditor(null)}>
+                <button type="button" onClick={() => {if(requestLeave()){setEditorDirty(false);setEditor(null);}}}>
                   انصراف
                 </button>
               </div>

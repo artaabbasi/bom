@@ -1248,3 +1248,5 @@ tbody tr:hover {
     padding: 9px 10px;
   }
 }
+
+[hidden] { display: none !important; }

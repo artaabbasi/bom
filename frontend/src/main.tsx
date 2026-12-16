@@ -1,8 +1,10 @@
+import {requestLeave, useUnsavedChanges, viewTop} from "./features/view-navigation";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
 import "./features/features.css";
 import AuditPage from "./features/AuditPage";
+import ImportPanel from "./features/ImportPanel";
 import ExplorerPage from "./features/ExplorerPage";
 import ProductSelector from "./features/ProductSelector";
 import ReportHistory from "./features/ReportHistory";
@@ -239,11 +241,19 @@ function App() {
   const [categoryEdit, setCategoryEdit] = useState<Category | null>(null),
     [lineEdit, setLineEdit] = useState<Row | null>(null);
   const detailRequest = useRef(0);
+  const [documentView,setDocumentView]=useState("list"),[bomForm,setBomForm]=useState(false);
+  const [rootDirty,setRootDirty]=useState(false);
+  const rootSubmission=useRef(false);
+  const currentPage=useRef(page);currentPage.current=page;
+  const [partImport,setPartImport]=useState(false),[categoryForm,setCategoryForm]=useState(false),[userForm,setUserForm]=useState(false);
+  const [reportMode,setReportMode]=useState("orders");
+  useUnsavedChanges(rootDirty);
+  function leaveView(work:()=>void){if(requestLeave()){setRootDirty(false);work();viewTop();}}
   const [changeId,setChangeId] = useState<number>();
   const directEdit = auth.role === "admin";
   async function draft(kind:string,id?:number,payload?:Row){
     const r=await api("/changes","POST",{entity_type:kind,entity_id:id,...(payload?{payload}: {})});
-    setChangeId(r.id);navigate("changes");
+    setChangeId(r.id);navigate("changes",true);
   }
   const edit = auth.role === "admin" || auth.role === "editor";
   useEffect(() => {
@@ -293,11 +303,13 @@ function App() {
     return blob ? r.blob() : r.json();
   }
   async function run(fn: () => Promise<any>, message = "") {
+    const submitted=rootSubmission.current;rootSubmission.current=false;
     setBusy(true);
     setError("");
     setSuccess("");
     try {
       await fn();
+      if(submitted)setRootDirty(false);
       if (message) setSuccess(message);
     } catch (e) {
       setError(
@@ -309,7 +321,9 @@ function App() {
       setBusy(false);
     }
   }
-  function navigate(next: string) {
+  function navigate(next: string, saved=false) {
+    if(!saved&&!requestLeave())return;
+    setRootDirty(false);setPartImport(false);setCategoryForm(false);setUserForm(false);
     window.scrollTo({ top: 0, behavior: "instant" });
     detailRequest.current++;
     setPage(next);
@@ -321,6 +335,8 @@ function App() {
   }
   useEffect(() => {
     const pop = () => {
+      if(!requestLeave()){history.pushState(null,"","/"+currentPage.current);return;}
+      setRootDirty(false);setPartImport(false);setCategoryForm(false);setUserForm(false);
       window.scrollTo({ top: 0, behavior: "instant" });
       detailRequest.current++;
       setPage(route());
@@ -401,7 +417,7 @@ function App() {
     setDocs(documents);
     setUsed(parents);
     setLineEdit(null);
-    if (resetTab) setTab("info");
+    if (resetTab) {setTab("info");setDocumentView("list");setBomForm(false);}
   }
   function filter(key: string, value: string) {
     setFilters((f) => {
@@ -520,7 +536,7 @@ function App() {
               </button>
               {edit && (
                 <>
-                  <button onClick={() => setCategoryEdit(c)}>
+                  <button onClick={() => leaveView(()=>{setCategoryEdit(c);setCategoryForm(true);})}>
                     ویرایش و جابه‌جایی
                   </button>
                   {directEdit&&<button
@@ -590,7 +606,7 @@ function App() {
           <h1>به کارگاه خوش آمدید</h1>
           <p>قطعات، ساختار محصول و مستندات فنی را در یک‌جا مدیریت کنید.</p>
           {notices}
-          <form
+          <form onSubmitCapture={()=>{rootSubmission.current=true;}} onChangeCapture={() => setRootDirty(true)}
             onSubmit={(e) => {
               const d = formData(e);
               void run(async () => {
@@ -690,14 +706,15 @@ function App() {
           <button
             className="icon-button"
             aria-label="خروج از حساب"
-            onClick={() =>
+            onClick={() => {
+              if(!requestLeave())return;
               void run(async () => {
                 await api("/auth/logout", "POST");
                 sessionStorage.removeItem("auth");
                 setAuth({});
-                setSelected(null);
-              })
-            }
+                setSelected(null);setRootDirty(false);
+              });
+            }}
           >
             <Icon name="logout" />
           </button>
@@ -720,7 +737,7 @@ function App() {
                 {page === "parts" ? "کتابخانه مهندسی" : "مدیریت کارگاه"}
               </span>
               <h1>
-                {selected && page === "parts" ? selected.name : routes[page]}
+                {page === "parts" ? selected?.name || (creating ? "تعریف قطعه جدید" : partImport ? "ورود از پوشه" : routes[page]) : page === "categories" && categoryForm ? (categoryEdit ? "ویرایش دسته‌بندی" : "دسته‌بندی جدید") : page === "users" && userForm ? "کاربر جدید" : routes[page]}
               </h1>
               <p>
                 {page === "parts" ? (
@@ -751,6 +768,7 @@ function App() {
               (selected ? (
                 <button
                   onClick={() => {
+                    if(!requestLeave())return;setRootDirty(false);
                     detailRequest.current++;
                     setSelected(null);
                   }}
@@ -762,19 +780,21 @@ function App() {
                 edit && (
                   <button
                     className="primary"
-                    onClick={() => setCreating(!creating)}
+                    onClick={() => leaveView(()=>{setCreating(!creating);setPartImport(false);})}
                   >
                     <Icon name="plus" />
-                    {creating ? "بستن فرم" : "قطعه جدید"}
+                    {creating ? "بازگشت به فهرست قطعات" : "قطعه جدید"}
                   </button>
                 )
               ))}
           </div>
           {notices}
 
+          {page === "parts" && !selected && edit && !creating && <div className="actions"><button onClick={()=>leaveView(()=>setPartImport(!partImport))}>{partImport?"بازگشت به فهرست قطعات":"ورود از پوشه"}</button></div>}
+          {page === "parts" && !selected && partImport && edit && <ImportPanel api={api} admin={directEdit} onDone={()=>void refresh()} />}
           {page === "parts" && !selected && (
             <>
-              <div className="summary-strip">
+              <div className="summary-strip" hidden={creating||partImport}>
                 <div>
                   <span className="summary-icon">
                     <Icon />
@@ -807,7 +827,7 @@ function App() {
                       فیلدهای کد، نام و واحد الزامی‌اند.
                     </span>
                   </div>
-                  <form
+                  <form onSubmitCapture={()=>{rootSubmission.current=true;}} onChangeCapture={() => setRootDirty(true)}
                     className="form-grid"
                     onSubmit={(e) => {
                       const d = formData(e);
@@ -825,14 +845,14 @@ function App() {
                       <button className="primary" disabled={busy}>
                         {directEdit?"ذخیره قطعه":"ذخیره پیش‌نویس"}
                       </button>
-                      <button type="button" onClick={() => setCreating(false)}>
+                      <button type="button" onClick={() => leaveView(()=>setCreating(false))}>
                         انصراف
                       </button>
                     </div>
                   </form>
                 </section>
               )}
-              <section className="card data-card">
+              <section className="card data-card" hidden={creating||partImport}>
                 <div className="card-heading">
                   <h2>
                     فهرست قطعات <span className="count">{number(total)}</span>
@@ -1025,11 +1045,11 @@ function App() {
                                       : keys.length - 1)) %
                                     keys.length
                                 ];
-                        setTab(next);
+                        leaveView(()=>setTab(next));
                         document.getElementById("tab-" + next)?.focus();
                       }
                     }}
-                    onClick={() => setTab(key)}
+                    onClick={() => leaveView(()=>setTab(key))}
                   >
                     {title}
                     {key !== "info" && key !== "history" && (
@@ -1063,7 +1083,7 @@ function App() {
                         {selected.active ? "قطعه فعال" : "قطعه آرشیوشده"}
                       </Badge>
                     </div>
-                    <form
+                    <form onSubmitCapture={()=>{rootSubmission.current=true;}} onChangeCapture={() => setRootDirty(true)}
                       key={selected.id}
                       onSubmit={(e) => {
                         const d = formData(e);
@@ -1071,7 +1091,7 @@ function App() {
                           if(!directEdit){
                             const r=await api("/changes","POST",{entity_type:"part",entity_id:selected.id});
                             await api("/changes/"+r.id,"PUT",{version:r.version,payload:{...r.payload,fields:partData(d)}});
-                            setChangeId(r.id);navigate("changes");return;
+                            setChangeId(r.id);navigate("changes",true);return;
                           }
                           const p = await api(
                             "/parts/" + selected.id,
@@ -1104,6 +1124,8 @@ function App() {
                         </p>
                       </div>
                     </div>
+                    {directEdit&&selected.supply==="MAKE"&&selected.active&&<div className="actions"><button onClick={()=>leaveView(()=>{setBomForm(!bomForm);setLineEdit(null);})}>{bomForm?"بازگشت به فهرست اجزا":"افزودن جزء"}</button></div>}
+                    <div hidden={bomForm}>
                     {lines.length ? (
                       <Table
                         headers={[
@@ -1146,7 +1168,7 @@ function App() {
                             <td>
                               {directEdit && (
                                 <div className="actions">
-                                  <button onClick={() => setLineEdit(l)}>
+                                  <button onClick={() => leaveView(()=>{setLineEdit(l);setBomForm(true);})}>
                                     ویرایش
                                   </button>
                                   <button
@@ -1178,20 +1200,21 @@ function App() {
                         title="جزئی برای این قطعه تعریف نشده"
                         text={
                           selected.supply === "MAKE"
-                            ? "اجزای محصول و مقدار مصرف آن‌ها را در فرم زیر اضافه کنید."
+                            ? "برای تعریف اجزای محصول، دکمه افزودن جزء را بزنید."
                             : "قطعات خریدنی ساختار BOM ندارند."
                         }
                       />
                     )}
-                    {directEdit && selected.supply === "MAKE" && selected.active && (
-                      <form
+                    </div>
+                    {bomForm && directEdit && selected.supply === "MAKE" && selected.active && (
+                      <form onSubmitCapture={()=>{rootSubmission.current=true;}} onChangeCapture={() => setRootDirty(true)}
                         className="inset-form"
                         key={lineEdit?.id || "new-line"}
                         onSubmit={(e) => {
                           const d = formData(e);
                           void run(async () => {
                             await api(`/parts/${selected.id}/bom`, "PUT", d);
-                            await detail(selected, false);
+                            await detail(selected, false);setBomForm(false);
                           }, "مقدار مصرف جزء ذخیره شد.");
                         }}
                       >
@@ -1204,7 +1227,7 @@ function App() {
                           {lineEdit && (
                             <button
                               type="button"
-                              onClick={() => setLineEdit(null)}
+                              onClick={() => leaveView(()=>{setLineEdit(null);setBomForm(false);})}
                             >
                               انصراف از ویرایش
                             </button>
@@ -1309,6 +1332,8 @@ function App() {
                 {tab === "docs" && (
                   <>
                     <h2>مستندات فنی</h2>{auth.role==="editor"&&<button onClick={()=>void run(()=>draft("part",selected.id))}>ویرایش اسناد در پیش‌نویس</button>}
+                    {edit&&<div className="actions">{documentView==="list"?<><button onClick={()=>leaveView(()=>setDocumentView("batch"))}>افزودن چند سند</button>{directEdit&&<button onClick={()=>leaveView(()=>setDocumentView("single"))}>افزودن سند تکی</button>}</>:<button onClick={()=>leaveView(()=>setDocumentView("list"))}>بازگشت به فهرست اسناد</button>}</div>}
+                    <div hidden={documentView!=="list"}>
                     {docs.length ? (
                       <div className="document-list">
                         {docs.map((d) => (
@@ -1398,8 +1423,10 @@ function App() {
                         text="نقشه، مشخصات فنی و روش تولید این قطعه را اینجا نگه دارید."
                       />
                     )}
-                    {directEdit && (
-                      <form
+                    </div>
+                    {edit && documentView==="batch" && <ImportPanel api={api} admin={directEdit} partId={selected.id} onDone={()=>void detail(selected,false)} />}
+                    {directEdit && documentView==="single" && (
+                      <form onSubmitCapture={()=>{rootSubmission.current=true;}} onChangeCapture={() => setRootDirty(true)}
                         className="inset-form"
                         onSubmit={(e) => {
                           e.preventDefault();
@@ -1460,8 +1487,9 @@ function App() {
           )}
 
           {page === "categories" && (
-            <div className="split-layout">
-              <section className="card">
+            <div className="management-views">
+              <div className="actions">{edit&&<button onClick={()=>leaveView(()=>{setCategoryForm(!categoryForm);setCategoryEdit(null);})}>{categoryForm?"بازگشت به فهرست دسته‌ها":"دسته‌بندی جدید"}</button>}</div>
+              <section hidden={categoryForm} className="card">
                 <div className="card-heading">
                   <h2>درخت دسته‌بندی‌ها</h2>
                   <Badge>{number(cats.length)} دسته</Badge>
@@ -1472,24 +1500,24 @@ function App() {
                   ) : (
                     <Empty
                       title="هنوز دسته‌ای ندارید"
-                      text="اولین دسته را با فرم کنار این بخش بسازید."
+                      text="برای تعریف اولین دسته، دکمه دسته‌بندی جدید را بزنید."
                     />
                   )}
                 </div>
               </section>
-              {edit && (
-                <section className="card side-form">
+              {edit && categoryForm && (
+                <section className="card">
                   <h2>
                     {categoryEdit ? "ویرایش دسته‌بندی" : "دسته‌بندی جدید"}
                   </h2>
                   <p>برای جابه‌جایی، دستهٔ والد را انتخاب کنید.</p>
-                  <form
+                  <form onSubmitCapture={()=>{rootSubmission.current=true;}} onChangeCapture={() => setRootDirty(true)}
                     key={categoryEdit?.id || "new"}
                     onSubmit={(e) => {
                       const d = formData(e);
                       void run(async () => {
                         if(!directEdit){
-                          if(categoryEdit){const r=await api("/changes","POST",{entity_type:"category",entity_id:categoryEdit.id});await api("/changes/"+r.id,"PUT",{version:r.version,payload:{fields:{name:d.name,parent_id:d.parent_id?Number(d.parent_id):null}}});setChangeId(r.id);navigate("changes");}
+                          if(categoryEdit){const r=await api("/changes","POST",{entity_type:"category",entity_id:categoryEdit.id});await api("/changes/"+r.id,"PUT",{version:r.version,payload:{fields:{name:d.name,parent_id:d.parent_id?Number(d.parent_id):null}}});setChangeId(r.id);navigate("changes",true);}
                           else await draft("category",undefined,{fields:{name:d.name,parent_id:d.parent_id?Number(d.parent_id):null}});
                           return;
                         }
@@ -1502,7 +1530,7 @@ function App() {
                             parent_id: d.parent_id ? Number(d.parent_id) : null,
                           },
                         );
-                        setCategoryEdit(null);
+                        setCategoryEdit(null);setCategoryForm(false);
                         refresh();
                       }, directEdit?"دسته‌بندی ذخیره شد.":"پیش‌نویس دسته‌بندی ذخیره شد.");
                     }}
@@ -1538,7 +1566,7 @@ function App() {
                       {categoryEdit && (
                         <button
                           type="button"
-                          onClick={() => setCategoryEdit(null)}
+                          onClick={() => leaveView(()=>{setCategoryEdit(null);setCategoryForm(false);})}
                         >
                           انصراف
                         </button>
@@ -1552,15 +1580,15 @@ function App() {
 
           {page === "reports" && (
             <>
-              <OrdersPage api={api} admin={auth.role === "admin"} />
-              <details className="legacy-report-tools">
-              <summary>گزارش تک‌محصولی و سوابق قبلی</summary>
+              <div className="actions" aria-label="بخش‌های سفارش و گزارش">{[["orders","سفارش‌های تولید"],["builder","گزارش تک‌محصولی جدید"],["history","سوابق گزارش‌های قبلی"]].map(([value,label])=><button key={value} aria-pressed={reportMode===value} onClick={()=>leaveView(()=>setReportMode(value))}>{label}</button>)}</div>
+              <div hidden={reportMode!=="orders"}><OrdersPage api={api} admin={auth.role === "admin"} /></div>
+              <div hidden={reportMode!=="builder"} className="legacy-report-tools">
               <section className="card report-config">
                 <div className="card-heading">
                   <h2>ساخت گزارش تولید جدید</h2>
                   <Badge tone="blue">نیاز ناخالص</Badge>
                 </div>
-                <form
+                <form onSubmitCapture={()=>{rootSubmission.current=true;}} onChangeCapture={() => setRootDirty(true)}
                   onSubmit={(e) => {
                     e.preventDefault();
                     void run(async () => {
@@ -1787,19 +1815,22 @@ function App() {
                   />
                 </section>
               ) : null}
+              </div>
+              <div hidden={reportMode!=="history"}>
               <ReportHistory
                 api={api}
                 version={reportVersion}
                 admin={auth.role === "admin"}
                 latestId={createdReportId}
               />
-              </details>
+              </div>
             </>
           )}
 
           {page === "users" && auth.role === "admin" && (
-            <div className="split-layout">
-              <section className="card">
+            <div className="management-views">
+              <div className="actions"><button onClick={()=>leaveView(()=>setUserForm(!userForm))}>{userForm?"بازگشت به فهرست کاربران":"کاربر جدید"}</button></div>
+              <section hidden={userForm} className="card">
                 <div className="card-heading">
                   <h2>اعضای فضای کار</h2>
                   <Badge>{number(users.length)} کاربر</Badge>
@@ -1821,16 +1852,16 @@ function App() {
                   ))}
                 </Table>
               </section>
-              <section className="card side-form">
+              <section hidden={!userForm} className="card">
                 <h2>کاربر جدید</h2>
                 <p>سطح دسترسی متناسب با مسئولیت کاربر انتخاب شود.</p>
-                <form
+                <form onSubmitCapture={()=>{rootSubmission.current=true;}} onChangeCapture={() => setRootDirty(true)}
                   onSubmit={(e) => {
                     const d = formData(e);
                     const form = e.currentTarget;
                     void run(async () => {
                       await api("/users", "POST", d);
-                      form.reset();
+                      form.reset();setUserForm(false);
                       refresh();
                     }, "کاربر جدید ساخته شد.");
                   }}
