@@ -57,9 +57,11 @@ test('multi-file drop sends independently edited metadata together and forces ed
  const drop=Array.from(screen.host.querySelectorAll('div')).find(d=>d.textContent?.includes('چند فایل را اینجا رها کنید'))!;
  const event=new Event('drop',{bubbles:true,cancelable:true});Object.defineProperty(event,'dataTransfer',{value:{files:[new File(['one'],'one.pdf'),new File(['two'],'two.pdf')]}});
  await act(async()=>{drop.dispatchEvent(event);});
- const fields=Array.from(screen.host.querySelectorAll('label input')) as HTMLInputElement[];assert.equal(fields.length,8);
+ const fields=Array.from(screen.host.querySelectorAll('label input:not([type=checkbox])')) as HTMLInputElement[];assert.equal(fields.length,8);
  await input(fields[0],'First drawing');await input(fields[2],'D-01');await input(fields[3],'A');await input(fields[4],'Second specification');await input(fields[7],'B');
  assert.equal(screen.host.querySelector('select'),null);
+ assert.equal((button(screen.host,'ذخیره پیش‌نویس‌ها') as HTMLButtonElement).disabled,true);
+ await click(screen.host.querySelector('input[type=checkbox]')!);
  await click(button(screen.host,'ذخیره پیش‌نویس‌ها'));
  assert.equal(submitted.mode,'draft');assert.equal(submitted.part_id,7);
  assert.equal(submitted.documents[0].title,'First drawing');assert.equal(submitted.documents[0].drawing,'D-01');assert.equal(submitted.documents[0].revision,'A');assert.equal(submitted.documents[1].revision,'B');assert.equal(count,1);
@@ -67,3 +69,55 @@ test('multi-file drop sends independently edited metadata together and forces ed
 });
 
 
+
+test('folder staging keeps hierarchy and documents editable without writing until explicit review',async()=>{
+ let calls=0;
+ const screen=await mount(ImportPanel,{api:async()=>{calls++;return {mode:'direct'};},admin:true,onDone:()=>{}});
+ try {
+  const drawing=new File(['cad'],'drawing.dwg');Object.defineProperty(drawing,'webkitRelativePath',{value:'Root/Assembly/Leaf/drawing.dwg'});
+  const backup=new File(['backup'],'drawing.bak');Object.defineProperty(backup,'webkitRelativePath',{value:'Root/Assembly/Leaf/drawing.bak'});
+  const picker=screen.host.querySelector('input[type=file]')!;
+  Object.defineProperty(picker,'files',{value:[drawing,backup],configurable:true});
+  await act(async()=>{picker.dispatchEvent(new Event('change',{bubbles:true}));});
+  assert.equal(calls,0);
+  assert.equal(screen.host.querySelectorAll('.imp-tree details').length,3);
+  assert.equal(screen.host.querySelectorAll('.imp-tree .form-grid').length,1);
+  const roles=Array.from(screen.host.querySelectorAll('.imp-fields select')).filter(s=>s.querySelector('option[value=category]')) as HTMLSelectElement[];
+  await input(roles[1],'part');
+  assert.equal(screen.host.querySelectorAll('.imp-tree details').length,3);
+  assert.equal(calls,0);
+  const submit=button(screen.host,'ثبت مستقیم') as HTMLButtonElement;
+  assert.equal(submit.disabled,true);
+  await click(screen.host.querySelector('input[type=checkbox]')!);
+  await click(submit);
+  assert.equal(calls,0); // A part parent is invalid, but the staging tree survives.
+  assert.ok(screen.host.querySelector('[role=alert]'));
+  assert.equal(screen.host.querySelectorAll('.imp-tree details').length,3);
+ } finally {await screen.close();}
+});
+
+test('all category documents expose decisions and proposed parts without writes or lost hierarchy',async()=>{
+ let submitted:any;
+ const screen=await mount(ImportPanel,{api:async(_p:string,_m:string,form:FormData)=>{submitted=JSON.parse(String(form.get('manifest')));return {mode:'direct'};},admin:true,onDone:()=>{}});
+ try {
+  const files=['Root/cut cu880602.dwg','Root/other.dwg','Root/Child/leaf.dwg'].map(path=>{const f=new File(['cad'],path.split('/').pop()!);Object.defineProperty(f,'webkitRelativePath',{value:path});return f;});
+  const picker=screen.host.querySelector('input[type=file]')!;Object.defineProperty(picker,'files',{value:files});
+  await act(async()=>picker.dispatchEvent(new Event('change',{bubbles:true})));
+  assert.equal(submitted,undefined);
+  assert.match(screen.host.querySelector('.imp-decisions')!.textContent!,/2 سند/);
+  assert.equal((screen.host.querySelector('input[type=checkbox]') as HTMLInputElement).disabled,true);
+  await click(button(screen.host.querySelector('.imp-decisions')!,'ایجاد قطعه پیشنهادی برای cut cu880602.dwg'));
+  assert.equal(screen.host.querySelectorAll('.imp-tree details').length,3);
+  assert.match(screen.host.querySelector('.imp-decisions')!.textContent!,/1 سند/);
+  const remaining=screen.host.querySelector('.imp-decisions select') as HTMLSelectElement;
+  await input(remaining,'Root/@cut cu880602');
+  assert.equal(screen.host.querySelector('.imp-decisions'),null);
+  assert.equal(submitted,undefined);
+  await click(screen.host.querySelector('input[type=checkbox]')!);
+  await click(button(screen.host,'ثبت مستقیم'));
+  assert.equal(submitted.documents.length,3);
+  assert.equal(submitted.documents[0].node,'Root/@cut cu880602');
+  assert.equal(submitted.documents[1].node,'Root/@cut cu880602');
+  assert.equal(submitted.nodes.find((n:any)=>n.key==='Root/Child').parent,'Root');
+ } finally {await screen.close();}
+});

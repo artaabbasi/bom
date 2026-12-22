@@ -43,3 +43,6 @@ demo/.render/
 
 *.exe.previous
 launcher-release.json.tmp
+
+# Local visual verification databases, uploads, screenshots and reports
+**/.visual-test/

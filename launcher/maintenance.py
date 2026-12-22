@@ -15,7 +15,7 @@ from contextlib import closing
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-VERSION = '1.2.1'
+VERSION = '1.2.2'
 MANIFEST_URL = 'https://raw.githubusercontent.com/artaabbasi/bom/refs/heads/main/launcher-release.json'
 BINARY_URL = 'https://raw.githubusercontent.com/artaabbasi/bom/refs/heads/main/BoM.exe'
 
